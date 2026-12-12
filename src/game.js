@@ -2485,23 +2485,30 @@
   // Rules 14: a whole bot's worth of parts (it cost 30 to build).
   const lifeSalvage = () => (game.run.rules >= 14 ? LIFE_BOTS_SALVAGE : LIFE_SALVAGE);
   const LIFE_BOTS_SALVAGE = 30;
-  const STORE_ROWS = [9, 11, 13, 15, 17];
   const STORE_CHOICES = ['up', 'right', 'down', 'left', 'fire'];
 
   function openUpgradeStore(nextLevel, damagedLegs) {
-    game.shop = { nextLevel, damagedLegs, choice: 0, message: '' };
+    game.shop = { nextLevel, damagedLegs, choice: 0, message: '', frame: 0, talkAt: 0, fit: null, moved: false };
     game.state = 'upgradeStore';
+    sound.song('shop');
   }
 
   function updateUpgradeStore() {
     const shop = game.shop;
     let inp;
+    shop.frame++;
+    if (shop.fit && shop.frame - shop.fit.at === Math.round(window.Shop.FIT / 3)) sound.sfx('clank');
+    if (shop.fit && shop.frame - shop.fit.at === Math.round(window.Shop.FIT / 2)) sound.sfx('spark');
     if (game.replay) inp = recordedInput();
     else {
-      const row = STORE_ROWS.indexOf(clickRow());
-      inp = row >= 0
-        ? { [STORE_CHOICES[row]]: true, firePressed: true }
-        : { tapY: input.tapY(), firePressed: input.start() || hit('KeyZ', 'KeyX') };
+      // A tap on a card picks it; a second tap buys it. (Recorded as a
+      // direction bit, with Fire for a purchase.) Left and right step along the
+      // cards like up and down, and are recorded as up and down.
+      const card = click ? window.Shop.cardAt(click.x, click.y, STORE_CHOICES.length) : -1;
+      const step = Math.sign(input.tapY() + input.tapX());
+      inp = card >= 0 ? { [STORE_CHOICES[card]]: true, firePressed: card === shop.choice }
+        : click ? {} // a tap on the room itself does nothing
+          : { tapY: step, firePressed: input.start() || hit('KeyZ', 'KeyX') };
       if (game.record) {
         game.record.frames.push(Runs.encodeInput(inp));
         if (game.record.track) game.record.track.push(ghostSample());
@@ -2509,10 +2516,14 @@
     }
     // A direction bit with Fire encodes a directly selected row. Stick navigation uses taps.
     const direct = STORE_CHOICES.findIndex((direction) => inp[direction]);
-    if (direct >= 0) shop.choice = direct;
+    if (direct >= 0 && direct !== shop.choice) {
+      shop.choice = direct;
+      shop.message = ''; shop.talkAt = shop.frame; shop.moved = true;
+      sound.sfx('climb', 65);
+    }
     if (inp.tapY) {
-      shop.choice = (shop.choice + inp.tapY + STORE_ROWS.length) % STORE_ROWS.length;
-      shop.message = '';
+      shop.choice = (shop.choice + inp.tapY + STORE_CHOICES.length) % STORE_CHOICES.length;
+      shop.message = ''; shop.talkAt = shop.frame; shop.moved = true;
       sound.sfx('climb', 65);
     }
     if (!inp.firePressed) return;
@@ -2525,11 +2536,12 @@
     const cost = [SHIELD_COST, BOOTS_COST, ROTOR_COST][shop.choice];
     if (game.run.rules >= 15 && shop.choice < 3) { buyKit15(shop, cost); return; }
     if (shop.choice === 3) {
-      if (game.lives <= 1) { shop.message = 'KEEP YOUR LAST LIFE'; sound.sfx('warn'); return; }
+      if (game.lives <= 1) { shop.message = 'KEEP YOUR LAST LIFE'; shop.talkAt = shop.frame; sound.sfx('warn'); return; }
       game.lives--;
       game.crewBolts += lifeSalvage();
       upgrades.livesSalvaged++;
       shop.message = lifeSalvage() + ' BOLTS SALVAGED';
+      shop.fit = { kind: 'salvage', slot: game.lives - 1, at: shop.frame };
     } else if (shop.choice === 1 && upgrades.boots >= MAX_BOOTS) {
       shop.message = 'BOOTS AT MAX LEVEL'; sound.sfx('warn'); return;
     } else if (shop.choice === 2 && upgrades.rotor >= MAX_ROTOR) {
@@ -2551,9 +2563,12 @@
         upgrades.rotorsBought++;
         shop.message = 'HOLD JUMP TO GLIDE';
       }
+      shop.fit = { kind: STORE_KINDS[shop.choice], spare: false, at: shop.frame };
     }
+    shop.talkAt = shop.frame;
     sound.sfx('power');
   }
+  const STORE_KINDS = ['shield', 'boots', 'rotor'];
 
   // Rules 15: one of each on a bot. Bought for a bot that has one, it waits in
   // the Bot Bay for the next bot.
@@ -2565,10 +2580,12 @@
     if (game.crewBolts < cost) { shop.message = 'NEED ' + (cost - game.crewBolts) + ' MORE BOLTS'; sound.sfx('warn'); return; }
     game.crewBolts -= cost;
     u[['shieldsBought', 'bootsBought', 'rotorsBought'][shop.choice]]++;
-    if (fitted) { spare[kind]++; shop.message = 'SPARE FOR THE NEXT BOT'; }
+    if (fitted) { spare[kind]++; shop.message = 'A SPARE, FOR YOUR NEXT BOT'; }
     else if (shop.choice === 0) { u.shields = 1; shop.message = 'SHIELD FITTED'; }
     else if (shop.choice === 1) { u.boots = 1; shop.message = 'JUMP BOOTS FITTED'; }
     else { u.rotor = ROTOR_GLIDES; shop.message = ROTOR_GLIDES + ' GLIDES: HOLD JUMP'; }
+    shop.fit = { kind: STORE_KINDS[shop.choice], spare: fitted, at: shop.frame };
+    shop.talkAt = shop.frame;
     sound.sfx('power');
   }
 
@@ -4064,30 +4081,57 @@
     centre(share.message || 'SEND THIS CODE TO A FRIEND', 22, K.GREY);
   }
 
-  function drawUpgradeStore() {
-    const { shields, boots, rotor } = game.upgrades;
-    const lines = [
-      (game.run.rules >= 15 ? 'SHIELD         ' : 'SHIELD +1      ') + SHIELD_COST + ' BOLTS',
-      (game.run.rules >= 15 ? 'JUMP BOOTS     ' : 'JUMP BOOTS +1  ') + BOOTS_COST + ' BOLTS',
-      (game.run.rules >= 15 ? 'ROTOR, ' + ROTOR_GLIDES + ' GLIDES ' : 'FOLD-OUT ROTOR ') + ROTOR_COST + ' BOLTS',
-      'SALVAGE 1 LIFE  +' + lifeSalvage() + ' BOLTS',
-      'CONTINUE TO LEVEL ' + game.shop.nextLevel,
+  // The store is a full-screen scene (src/shop.js); here is what goes in it.
+  function storeCards() {
+    const u = game.upgrades, r15 = game.run.rules >= 15, bank = game.crewBolts;
+    const sp = u.spare || { shields: 0, boots: 0, rotors: 0 };
+    const kit = (kind, title, cost, have, spare, max) => {
+      const full = r15 ? have && spare >= MAX_SPARE : have >= max;
+      const card = { kind, title, price: String(cost), bolt: true, level: kind === 'boots' && !r15 ? Math.min(MAX_BOOTS, u.boots + 1) : 1 };
+      card.ok = !full && bank >= cost;
+      if (full) { card.status = r15 ? 'FULL' : 'MAX'; card.statusColour = K.GREY; }
+      else if (r15 && have) { card.status = spare ? 'SPARE ' + spare : 'FITTED'; card.statusColour = spare ? K.LBLUE : K.LGREEN; }
+      else if (!r15 && kind !== 'shield' && have) card.status = 'LV ' + have + '/' + max;
+      else if (!r15 && kind === 'shield' && have) card.status = 'HAVE ' + have;
+      if (!full && bank < cost) { card.status = 'NEED ' + (cost - bank); card.statusColour = K.LRED; }
+      return card;
+    };
+    return [
+      kit('shield', 'SHIELD', SHIELD_COST, u.shields, sp.shields, Infinity),
+      kit('boots', 'BOOTS', BOOTS_COST, u.boots, sp.boots, MAX_BOOTS),
+      kit('rotor', 'ROTOR', ROTOR_COST, u.rotor > 0 ? (r15 ? 1 : u.rotor) : 0, sp.rotors, MAX_ROTOR),
+      { kind: 'salvage', title: 'SALVAGE', price: '+' + lifeSalvage(), bolt: true, ok: game.lives > 1,
+        ...(game.lives > 1 ? {} : { status: 'LAST', statusColour: K.LRED }) },
+      { kind: 'go', title: 'GO', price: 'LEVEL', ok: true, status: String(game.shop.nextLevel), statusColour: K.WHITE },
     ];
-    centre('BOLT STORE', 2, K.YELLOW, 2);
-    centre('BOLTS ' + game.crewBolts + '   LIVES ' + game.lives, game.run.rules >= 15 ? 4.5 : 5, K.WHITE);
-    if (game.run.rules >= 15) {
-      // what this bot wears, and what's waiting for the next one
-      const sp = game.upgrades.spare || { shields: 0, boots: 0, rotors: 0 };
-      const list = (items) => items.filter(([n]) => n > 0).map(([n, what]) => what).join(', ') || 'NOTHING';
-      centre('THIS BOT: ' + list([[shields, 'SHIELD'], [boots, 'BOOTS'], [rotor, rotor + ' GLIDES']]), 6, K.LBLUE);
-      centre('SPARES: ' + list([[sp.shields, sp.shields + ' SHIELD'], [sp.boots, sp.boots + ' BOOTS'], [sp.rotors, sp.rotors + ' ROTOR']]), 7.25, K.GREY);
-    } else centre('SHIELDS ' + shields + '  BOOTS ' + boots + '  ROTOR ' + rotor, 7, K.LBLUE);
-    lines.forEach((line, i) => {
-      const selected = i === game.shop.choice;
-      centre((selected ? '> ' : '  ') + line, STORE_ROWS[i], selected ? K.YELLOW : K.GREY);
+  }
+
+  // What the owner says: what you just bought, else a word about the part
+  // you're looking at.
+  function storeTalk() {
+    const shop = game.shop, r15 = game.run.rules >= 15, u = game.upgrades;
+    if (shop.message) return [shop.message];
+    if (!shop.moved && shop.frame < 150) return ["AYE, WHAT'LL IT BE?", shop.damagedLegs ? 'THOSE LEGS LOOK ROUGH.' : 'LOOKING SHARP TODAY.'];
+    switch (shop.choice) {
+      case 0: return r15 && u.shields ? ['ONE SHIELD A BOT. ANOTHER', 'WAITS FOR YOUR NEXT ONE.'] : ['A SHIELD TAKES ONE HIT', 'SO YOU DON\'T HAVE TO.'];
+      case 1: return r15 && u.boots ? ['ONE PAIR A BOT. ANOTHER', 'WAITS FOR YOUR NEXT ONE.'] : ['JUMP BOOTS: JUMP HIGHER', 'AND FURTHER.'];
+      case 2: return r15 ? [ROTOR_GLIDES + ' GLIDES IN A ROTOR.', 'HOLD JUMP AS YOU FALL.'] : ['A ROTOR. HOLD JUMP', 'AS YOU FALL TO GLIDE.'];
+      case 3: return game.lives > 1 ? ['SCRAP A SPARE BOT', 'FOR ' + lifeSalvage() + ' BOLTS OF PARTS?'] : ['NOT YOUR LAST BOT.', 'I WON\'T DO IT.'];
+      default: return ['OFF YOU GO, THEN.', 'LEVEL ' + shop.nextLevel + '. MIND THE GAPS!'];
+    }
+  }
+
+  function drawUpgradeStore() {
+    const shop = game.shop, u = game.upgrades, r15 = game.run.rules >= 15;
+    const said = storeTalk().join('|');
+    if (said !== shop.said) { shop.said = said; shop.talkAt = shop.frame; }
+    window.Shop.draw(ctx, OX, OY, {
+      frame: shop.frame, look: myLook(), bolts: game.crewBolts, lives: game.lives, lifeBolts: LIFE_BOLTS,
+      kit: { shield: u.shields > 0, boots: u.boots > 0, bootLevel: r15 ? 1 : u.boots, rotor: u.rotor > 0,
+        glides: r15 ? u.rotor : 3, damaged: !!shop.damagedLegs },
+      spare: r15 ? u.spare : null, cards: storeCards(), choice: shop.choice, say: storeTalk(),
+      talking: shop.frame - shop.talkAt < 50, fit: shop.fit,
     });
-    centre(game.shop.message, 19, K.LGREEN);
-    centre('UP/DOWN: CHOOSE   FIRE: PICK', 22, K.GREY);
   }
 
   function draw() {

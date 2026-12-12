@@ -178,6 +178,14 @@
       toll: { ad: 0x0a, sr: 0x5a, table: [{ w: TRI }] },
       rock: { ad: 0x08, sr: 0x48, table: [{ w: TRI }] },
 
+      // The shop's easy-going tune: a soft plucked bass, chords strummed as quick
+      // seventh-chord arpeggios, and a mellow vibraphone-like lead.
+      softBass: { ad: 0x08, sr: 0x48, pw: 0x500, table: [{ w: PULSE, n: 12 }, { w: TRI }] },
+      comp7M: { ad: 0x02, sr: 0x46, gate: 5, pw: 0x600, pwSweep: 0x20, table: [{ w: PULSE }], arp: [0, 4, 7, 11] },
+      comp7m: { ad: 0x02, sr: 0x46, gate: 5, pw: 0x600, pwSweep: 0x20, table: [{ w: PULSE }], arp: [0, 3, 7, 10] },
+      comp7: { ad: 0x02, sr: 0x46, gate: 5, pw: 0x600, pwSweep: 0x20, table: [{ w: PULSE }], arp: [0, 4, 7, 10] },
+      vibes: { ad: 0x06, sr: 0x59, pw: 0x800, table: [{ w: PULSE, n: 12 }, { w: TRI }], vib: [12, 0.12, 7] },
+
       // sound effects
       jump: { ad: 0x09, sr: 0x00, table: [{ w: PULSE }], pw: 0x300, slide: 0.9, gate: 6 },
       step: { ad: 0x01, sr: 0x00, table: [{ w: NOISE, f: 0x9000 }], gate: 1 },
@@ -604,6 +612,46 @@
       };
     }
 
+    // The Bolt Store's tune: a relaxed bossa in C, sixteen bars round and round.
+    function shopSong() {
+      const CH = [ // root, chord colour: A section then B
+        ['c', '7M'], ['a', '7m'], ['d', '7m'], ['g', '7'], ['e', '7m'], ['a', '7'], ['d', '7m'], ['g', '7'],
+        ['f', '7M'], ['f', '7m'], ['e', '7m'], ['a', '7'], ['d', '7m'], ['g', '7'], ['c', '7M'], ['g', '7'],
+      ];
+      const fifth = (r) => PCS[(PCS.indexOf(r) + 7) % 12];
+      const low = (r) => r + (PCS.indexOf(r) >= 7 ? '2' : '3');
+      const lowFifth = (r) => { const f = fifth(r); return f + (PCS.indexOf(f) >= 7 ? '2' : '3'); };
+      // bossa bass: the root, then the fifth across the bar, a hat ticking between
+      const bass = CH.map(([r]) => `${low(r)}:softBass . . . H . ${lowFifth(r)}:softBass . ${lowFifth(r)}:softBass . . . H . ${low(r)}:softBass .`);
+      const comp = CH.map(([r, q]) => {
+        const c = r + (PCS.indexOf(r) >= 7 ? '3' : '4') + ':comp' + q;
+        return `${c} . . ${c} . . ${c} . . . ${c} . ${c} . . -`;
+      });
+      const melody = [
+        'e5:vibes . g5 . b5 . . a5 . . g5 . . . - .',
+        'c6 . . b5 . a5 . . e5 . . . - . . .',
+        'f5 . a5 . c6 . . b5 . . a5 . . . f5 .',
+        'g5 . . . . . - . b4 . d5 . f5 . a5 .',
+        'g5 . . e5 . . d5 . e5 . . . - . b4 .',
+        'c#5 . e5 . g5 . . a5 . . c#6 . . . - .',
+        'd6 . . c6 . . a5 . f5 . . . a5 . c6 .',
+        'b5 . . . a5 . g5 . f5 . . d5 . . - .',
+        'a5 . . c6 . . e6 . . . c6 . a5 . . .',
+        'g#5 . . c6 . . d#6 . . . c6 . g#5 . . .',
+        'g5 . . b5 . . d6 . . . b5 . g5 . e5 .',
+        'e5 . g5 . a5 . c#6 . . . e6 . . . - .',
+        'f6 . . e6 . . d6 . c6 . . a5 . . . .',
+        'b5 . . a5 . . g5 . f5 . . d5 . . - .',
+        'e5 . . . g5 . . . c6 . . . . . . .',
+        '. . . . - . . . g5 . a5 . b5 . d6 .',
+      ];
+      return {
+        speed: 6, loopRow: 0,
+        tracks: [parse(bass.join(' ')), parse(comp.join(' ')), parse(melody.join(' '))],
+        filter: { mask: 1, cutoff: 0x480, res: 4, mode: LP },
+      };
+    }
+
     const theme0 = makeTheme(0);
     const SONGS = {
       title: { ...theme0.intro, next: 'titleMain' },
@@ -611,6 +659,7 @@
       demo: demoSong(),
       death: deathSong(),
       bumblebee: bumblebeeSong(),
+      shop: shopSong(),
       start: {
         speed: 4,
         tracks: [
