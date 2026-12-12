@@ -259,8 +259,8 @@ old long replay text.
   generated theme. Every third tune takes its manner from classical music: a
   rolling Alberti bass, a plucked harpsichord-like melody in flowing eighths over a
   sustained string line, and a second half that turns to the dominant key, a fifth
-  up, before coming home. Music plays on the title screen only; play itself has
-  just the sound effects.
+  up, before coming home. Music plays on the title screen and in the Bolt Store
+  (its own easy bossa); play itself has just the sound effects.
 - **Sound cues:** a blip going back in menus, two-note blips for pause and resume,
   a soft chime for an extra life (with EXTRA LIFE! in the status line), and a
   twinkle on a level's last bolt. Endless keeps quiet, so you can concentrate.
@@ -359,6 +359,17 @@ old long replay text.
   to level 3. Hold Jump while falling to slow your descent and steer with
   Left or Right. It can recover a fall-induced tumble. At the store only, a spare life can be
   salvaged for 20 bolts. The run summary lists upgrades bought and lives salvaged.
+- **The store screen:** between levels the Bolt Store fills the screen: a
+  cut-away of the repair shop. The owner, an old shop bot with goggles and a
+  leather apron, works the counter and talks you through each part. Your bot
+  stands on the turntable and wears what you buy; the owner's telescopic arm
+  fits each part. Behind them the shop shows your run: the next bot on the
+  press, built as far as the bolt bank goes (22/30), your spare bots charging in
+  the rack, and spare parts on the crate for the next bot. A relaxed bossa plays
+  on the radio. Pick a part from the cards along the bottom with Left/Right (or
+  Up/Down) and Fire, or tap a card once to look and again to buy. The room is
+  drawn as a C64 multicolor bitmap (black plus three colours in each 8×8 cell)
+  with sprites moving over it. Drawing only: the store's rules are unchanged.
 - **Upgrades in rules 15:** a bot wears one of each: a shield, jump boots, a
   rotor with 3 glides (a glide is used up when it ends). Buying one the bot
   already has puts a spare in the Bot Bay (up to 3 of each), and the next bot
@@ -459,6 +470,7 @@ Falling one floor is fine, but falling two will scrap your robot.
 | `src/player.js` | Step-based movement: walking, climbing, jumping, falling, dying, assembling |
 | `src/sid.js` | SID chip emulation, music/sfx driver, instruments and songs |
 | `src/gfx.js` | C64 palette, 8×8 font, sprite and tile artwork |
+| `src/shop.js` | The Bolt Store screen: the workshop scene, the owner, the close-up bot and the parts cards |
 | `src/game.js` | Game loop, physics, enemies, screens |
 
 ## Tests
