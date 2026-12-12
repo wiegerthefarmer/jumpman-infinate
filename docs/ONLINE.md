@@ -90,15 +90,38 @@ Firestore rules with that file. Keep console edits in sync with the repository.
   open will need to reload before they can submit scores.
 - The first time you post, the game asks for your three initials. After that it
   remembers them.
-- The high-score screen has three tables: **YOURS** (this device), **WORLD**
-  (all-time) and **TODAY** (the daily run). On the world tables, pick a run and
-  press fire to watch it, or R to challenge it.
+- The high-score screen has five tables: **WORLD** (all-time), **DAILY** (the
+  daily run), **MINE** (your best, by your initials), **ENDLESS** and **CLIMB**.
+  Pick a run and press fire to watch it, or R to challenge it. Every finished run
+  is posted, not only the top 10.
+- **Favourites** (rules 15) are kept in `favs/<20 hex digits>`: initials, a level
+  or a whole run, what it takes to play it again (run code, level, rules,
+  weights) and the run's replay code. Like everything else they can be added but
+  never changed or deleted by the game. A new run reads the level favourites from
+  before its day and stores the resulting `weights` (JSON) on its run, so the
+  replay rebuilds the same levels. **Publish the updated rules before deploying
+  rules 15**, or runs that carry weights, and favourites, can't be stored.
 - Replays are what keep the table honest. Every posted score comes with the
   inputs that earned it, so anyone can watch exactly how it was done. The rules
   can't prove a score is real, though: someone determined could post a fake one
   with a made-up replay. If that ever happens, the fake can be deleted in the
   Firebase console. Automatic checking (re-playing each posted run to confirm its
   score) could be added later.
+
+## Clearing test runs (developers only)
+
+The rules let nobody delete anything, so test runs are cleared with an admin key:
+
+```sh
+node scripts/clear-runs.js --name WAV --date 2026-12-12          # lists only
+node scripts/clear-runs.js --name WAV --date 2026-12-12 --yes    # deletes
+```
+
+It needs a service-account key (Firebase console → Project settings → Service
+accounts → Generate new private key), kept outside the repo: by default at
+`~/.config/botman/admin.json`, or given with `--key` or `$BOTMAN_ADMIN_KEY`. It
+deletes that player's runs from that day (and their rows on every table) and their
+favourites from that day.
 
 ## Players online
 

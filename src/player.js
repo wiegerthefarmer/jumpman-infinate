@@ -158,8 +158,11 @@
   // The left and right edges of the screen join up, like a tunnel: walking (or
   // jumping) off one side brings the robot in at the other. Only a tumbling robot
   // still bounces off the sides (clampX).
+  // (rules 15: a walled level's edges stop it instead, WALL px in from each side)
+  const WALL = 3;
   function wrapX(env, x) {
     const w = env.W * env.TILE;
+    if (env.walls) return Math.max(WALL + PW / 2, Math.min(w - WALL - PW / 2, x));
     return ((x % w) + w) % w;
   }
   // Four steps to a stride: one leg out, passing, the other out, passing.

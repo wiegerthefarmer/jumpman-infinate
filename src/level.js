@@ -51,7 +51,11 @@
   //  13: a featured style with swinging ropes over wide gaps (level 5, then every 9th).
   //  14: each run shuffles the order of the styles, and the five drawn route
   //      styles (bridge, lifts, stones, switchback, offset) are generated instead.
-  const RULES = 14;
+  //  15: fewer bolts; bullets and boulders ramp up all the way; walls or tunnels
+  //      at the edges; ladders kept apart; more fall-away floors; bridge puzzles
+  //      with several switches; new hazards and enemies; par times; a name
+  //      never repeats in a run; favourites weight the choices (docs/RULES15.md).
+  const RULES = 15;
   const PRACTICE_STYLES = ['classic', 'mirror', 'bridge', 'lifts', 'stones', 'switchback', 'offset', 'ledges', 'chains', 'ropes', 'traps', 'pieces', 'roomy', 'towers', 'open', 'busy', 'swings'];
   const ROTATION = [
     ['classic', 'mirror'], ['bridge'], ['lifts'], ['stones'],
@@ -78,19 +82,41 @@
     const n = ROTATION13.length, k = level - 2;
     return rotationOrder(runSeed >>> 0, Math.floor(k / n))[k % n];
   }
-  function styleV8(level, seed, kind, requested, rules, runSeed) {
+  function styleV8(level, seed, kind, requested, rules, runSeed, weights) {
     if (requested) return requested;
     if (kind === 'endless') return difficulty(level, seed, 7, kind).style;
     const rotation = rules >= 13 ? ROTATION13 : ROTATION;
     const slot = rules >= 14 && runSeed !== undefined ? rotationSlot(level, runSeed) : (level - 1) % rotation.length;
     const options = rotation[slot];
-    return options[Math.floor(mulberry32(seed ^ 0x8b07)() * options.length)];
+    // (rules 15: from the run and the level number alone, whatever seed a level
+    // ends up built from, so a run's styles can be known ahead)
+    const r = rules >= 15 && runSeed !== undefined ? mulberry32((runSeed ^ Math.imul(level, 0x9e3779b1)) >>> 0)() : mulberry32(seed ^ 0x8b07)();
+    // rules 15: favourites weight the choice within a group (none drops to zero)
+    // (not on level 1: it's made before the weights have arrived)
+    if (rules >= 15 && weights && weights.style && level > 1) return weightedPick(options, (o) => weightOf(weights.style, o), r);
+    return options[Math.floor(r * options.length)];
   }
-  function difficulty(level, seed = seedFor(level), rules = RULES, kind, requested, runSeed) {
+  // Rules 15 favourites weights: { style: {name: w}, threat: {name: w} }, w >= 1.
+  const weightOf = (table, key) => Math.max(1, Math.min(4, Number(table && table[key]) || 1));
+  function weightedPick(options, weight, r) {
+    const total = options.reduce((t, o) => t + weight(o), 0);
+    let x = r * total;
+    for (const o of options) { x -= weight(o); if (x < 0) return o; }
+    return options[options.length - 1];
+  }
+  function difficulty(level, seed = seedFor(level), rules = RULES, kind, requested, runSeed, weights) {
     if (kind === 'bonus') return rules >= 4 ? difficultyBonus4(level) : difficultyBonus(level);
     if (rules >= 8) {
-      const selected = styleV8(level, seed, kind, requested, rules, runSeed);
-      return { ...difficultyV5(level, seed, selected), rules: 8 };
+      const selected = styleV8(level, seed, kind, requested, rules, runSeed, weights);
+      const d = { ...difficultyV5(level, seed, selected), rules: 8 };
+      if (rules >= 15 && kind !== 'endless') {
+        // fewer bolts, more fall-away floors
+        d.r15 = true;
+        d.bolts = boltCap15(level, d.style);
+        d.traps = level < 3 ? 2 : (d.style === 'traps' ? 5 : 3) + Math.min(3, Math.floor(level / 10));
+        if (d.pieces) d.pieces = Math.min(d.pieces, 2);
+      }
+      return d;
     }
     if (rules < 2) return difficultyV1(level);
     if (rules >= 6) {
@@ -627,6 +653,57 @@
         }
         tier = shelves; row = next;
       }
+    } else if (d.r15) {
+      // Rules 15 bridge puzzle: decks on two or three tiers, snaking up the screen,
+      // each tier split by a gap too wide to jump. Each gap has its own cyan switch,
+      // somewhere you can already get to, so they have to be taken in order.
+      // (The plan runs left to right; half the levels are flipped below.)
+      const t1 = ri(14, 17), t2 = t1 - ri(5, 6), t3 = t2 - 5;
+      const k = level >= 8 && t3 >= 4 && rnd() < 0.6 ? 3 : 2;
+      const regions = [[ground]];
+      const span = (row, from, to) => effects.push({ type: 'bridge', bolt: effects.length, row, from, to });
+      // tier 1: the near deck, a gap (now and then two, with a stub between), the far deck
+      const a = platform(t1, ri(1, 3), ri(8, 12));
+      link(a, ground);
+      regions[0].push(a);
+      let x = a.to + 1;
+      const g0 = ri(5, 7);
+      if (rnd() < 0.3) {
+        const stub = ri(2, 3), g1 = ri(4, 5);
+        platform(t1, x + g1, x + g1 + stub - 1);
+        span(t1, x, x + g1 - 1);
+        effects.at(-1).also = { row: t1, from: x + g1 + stub, to: x + g1 + stub + g0 - 1 };
+        x += g1 + stub + g0;
+      } else { span(t1, x, x + g0 - 1); x += g0; }
+      if (W - 2 - x < 7) return null;
+      const b = platform(t1, x, ri(x + 7, W - 2));
+      // tier 2: back over the top, from the far deck towards the near side
+      const c2to = ri(7, 11), g2 = ri(5, 7);
+      const b2 = platform(t2, c2to + g2 + 1, b.to - ri(0, 2));
+      if (b2.to - Math.max(b2.from, b.from) < 4) return null;
+      link(b2, b, Math.max(b2.from, b.from), b2.to);
+      regions.push([b, b2]);
+      const c2 = platform(t2, ri(1, 3), c2to);
+      span(t2, c2to + 1, b2.from - 1);
+      regions.push([c2]);
+      if (k === 3) {
+        // tier 3: up from the left and across to the right again
+        const c3 = platform(t3, ri(1, 3), ri(11, 15));
+        link(c3, c2, c3.from, c2.to);
+        regions[2].push(c3);
+        const g3 = ri(5, 7);
+        if (W - 2 - (c3.to + g3 + 1) < 6) return null;
+        const d3 = platform(t3, c3.to + g3 + 1, W - 1 - ri(1, 3));
+        span(t3, c3.to + 1, d3.from - 1);
+        regions.push([d3]);
+      } else if (rnd() < 0.6) {
+        // a shelf above the last deck, for a bolt or two more
+        const top = platform(t2 - ri(4, 5), ri(1, 4), ri(c2to + 2, c2to + 8));
+        if (top.row >= 4) link(top, c2, top.from, c2.to); else plats.pop();
+      }
+      // each switch somewhere in the regions open before its gap, usually the latest
+      plats.triggers = effects.map((e, i) => pick(rnd() < 0.7 ? regions[i] : regions.slice(0, i + 1).flat()));
+      plats.puzzle = true;
     } else {
       // bridge: a deck split by a gap too wide to jump, closed by collecting the
       // switch bolt on the near side; the far side's bolts wait for it.
@@ -645,12 +722,12 @@
 
     for (const p of plats) solid[p.row].fill(true, p.from, p.to + 1);
     for (const p of plats) if (p.gap) solid[p.row].fill(false, p.gap.from, p.gap.from + p.gap.w);
-    const used = [];
+    const used = [], apart = d.r15 ? 4 : 3; // (rules 15: ladders at least 4 columns apart)
     for (const { up, down, a, b, optional } of links) {
       const cols = [];
       for (let c = Math.max(a, up.from + 1, down.from + 1); c <= Math.min(b, up.to - 1, down.to - 1); c++) {
         if (!solid[up.row][c - 1] || !solid[up.row][c] || !solid[up.row][c + 1] || !solid[down.row][c]) continue;
-        if (used.some((u) => Math.abs(u.x - c) < 3 && up.row <= u.bottom && down.row >= u.top)) continue;
+        if (used.some((u) => Math.abs(u.x - c) < apart && up.row <= u.bottom && down.row >= u.top)) continue;
         let clear = true;
         for (let r = up.row + 1; r < down.row; r++) if (solid[r][c]) clear = false;
         if (clear) cols.push(c);
@@ -663,7 +740,7 @@
     for (const lf of lifts) {
       // the shaft has to be clear, and nothing else may land beside it
       for (let r = lf.top; r < lf.bottom; r++) if (solid[r][lf.x]) return null;
-      if (used.some((u) => Math.abs(u.x - lf.x) < 3 && lf.top <= u.bottom && lf.bottom >= u.top)) return null;
+      if (used.some((u) => Math.abs(u.x - lf.x) < apart && lf.top <= u.bottom && lf.bottom >= u.top)) return null;
       lf.minY = (lf.top - 1) * TILE; lf.maxY = lf.bottom * TILE; lf.h = 3 * TILE;
       lf.y = lf.minY + 2 * ri(0, (lf.maxY - lf.h - lf.minY) / 2);
       lf.dir = rnd() < 0.5 ? -1 : 1;
@@ -685,6 +762,12 @@
     };
     if (plats.trigger) scatter(plats.trigger, 1); // the bridge's switch is bolt 0
     if (plats.trigger && !bolts.length) return null;
+    for (const [i, p] of (plats.triggers || []).entries()) { // (rules 15: switch i is bolt i)
+      scatter(p, 1);
+      if (bolts.length !== i + 1) return null;
+    }
+    // a bridge effect may fill a second gap as well (split into two effects, one bolt)
+    for (const e of effects.slice()) if (e.also) { effects.push({ type: 'bridge', bolt: e.bolt, ...e.also }); delete e.also; }
     scatter(ground, 2);
     for (const p of plats.slice(1)) scatter(p, p.to - p.from >= 14 ? 2 : 1);
 
@@ -698,7 +781,7 @@
     const bridge = d.style === 'bridge';
     return {
       level, seed, W, H, TILE, FLOORS, rules: 8, style: d.style, name: levelName(level, seed, d.style),
-      solid, start, flexible: true, ladders, bolts, lifts, effects,
+      solid, start, flexible: true, ladders, bolts, lifts, effects, ...(plats.puzzle ? { puzzle: true } : {}),
       ledges: [], ramps: [], crawlers: [],
       sparkInterval: bridge ? Math.max(4, 8 - level * 0.18) : Math.max(4.5, d.sparkInterval),
       sparkSpeed: bridge ? Math.min(52, 28 + level) : d.sparkSpeed,
@@ -707,11 +790,11 @@
     };
   }
 
-  function build(level, seed, rules, kind, style, runSeed) {
+  function build(level, seed, rules, kind, style, runSeed, weights) {
     const rnd = mulberry32(seed);
     const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
     if (rules === 7 && !kind && level % 6 === 2) return buildBridge(level, seed);
-    const d = difficulty(level, seed, rules, kind, style, runSeed);
+    const d = difficulty(level, seed, rules, kind, style, runSeed, weights);
     if (rules >= 14 && kind !== 'endless' && ROUTE_STYLES14.includes(d.style)) return buildRoute14(level, seed, d);
     if (d.style === 'bridge') return { ...buildBridge(level, seed), rules: 8 };
     if (rules >= 8 && kind !== 'endless' && ROUTE_NAMES[d.style]) return buildRoute(level, seed, d);
@@ -757,6 +840,7 @@
           if (b < a) continue;
           const c = ri(a, b);
           if (islandLadders.some((l) => Math.abs(l.x - c) < 2)) continue;
+          if (d.r15 && islandLadders.some((l) => Math.abs(l.x - c) < 4 && l.top <= FLOORS[i - 1] && l.bottom >= r)) continue;
           runs.push(run);
           islandLadders.push({ x: c, top: r, bottom: FLOORS[i - 1] });
           for (let x = run.from; x <= run.to; x++) solid[r][x] = true;
@@ -812,6 +896,9 @@
     // column, and keep ladders in the same span apart.
     const ladders = [...islandLadders];
     const usedCols = new Set(islandLadders.map((l) => l.x));
+    // rules 15: nothing climbable within 3 columns of another that shares a row
+    const crowd = (c, top, bottom) => d.r15 && (ladders.some((l) => Math.abs(l.x - c) < 4 && top <= l.bottom && bottom >= l.top) ||
+      lifts.some((lf) => Math.abs(lf.x - c) < 4));
     for (let i = 0; i < FLOORS.length - 1; i++) {
       const bottom = FLOORS[i], top = FLOORS[i + 1];
       const want = d.laddersPerFloor;
@@ -821,6 +908,7 @@
         if (!solid[bottom][c] || !solid[top][c] || !solid[top][c - 1] || !solid[top][c + 1]) continue;
         if (usedCols.has(c) || usedCols.has(c - 1) || usedCols.has(c + 1)) continue;
         if (placed.some((p) => Math.abs(p - c) < 8)) continue;
+        if (crowd(c, top, bottom)) continue;
         placed.push(c);
       }
       for (const c of placed) {
@@ -838,6 +926,7 @@
         if (!solid[FLOORS[b]][c] || !solid[FLOORS[t]][c] || !solid[FLOORS[t]][c - 1] || !solid[FLOORS[t]][c + 1]) continue;
         if ([...usedCols].some((u) => Math.abs(u - c) < 6)) continue;
         if (shaft && c >= shaft.from - 1 && c <= shaft.to + 1) continue;
+        if (crowd(c, FLOORS[t], FLOORS[b])) continue;
         for (let j = b + 1; j < t; j++) for (let x = c - 1; x <= c + 1; x++) solid[FLOORS[j]][x] = true;
         ladders.push({ x: c, top: FLOORS[t], bottom: FLOORS[b] });
         usedCols.add(c);
@@ -852,11 +941,12 @@
       for (let tries = 0; tries < 200; tries++) {
         const i = ri(0, FLOORS.length - 2);
         const bottom = FLOORS[i], top = FLOORS[i + 1], mid = bottom - ri(2, 3);
-        const c1 = ri(3, W - 4), c2 = c1 + (rnd() < 0.5 ? -1 : 1) * ri(3, 5);
+        const c1 = ri(3, W - 4), c2 = c1 + (rnd() < 0.5 ? -1 : 1) * (d.r15 ? ri(4, 6) : ri(3, 5));
         if (c2 < 2 || c2 > W - 3) continue;
         const a = Math.min(c1, c2) - 1, b = Math.max(c1, c2) + 1;
         if (!solid[bottom][c1] || !solid[top][c2] || !solid[top][c2 - 1] || !solid[top][c2 + 1]) continue;
         if ([...usedCols].some((u) => Math.abs(u - c1) < 3 || Math.abs(u - c2) < 3)) continue;
+        if (crowd(c1, mid, bottom) || crowd(c2, top, mid)) continue;
         let clear = true;
         for (let x = a - 1; x <= b + 1; x++) for (let rr = mid - 2; rr <= mid + 1; rr++) if (solid[rr][x]) clear = false;
         if (shaft && b >= shaft.from - 1 && a <= shaft.to + 1) clear = false;
@@ -878,6 +968,7 @@
         const c = ri(2, W - 3);
         if (![bottom, mid, top].every((r) => solid[r][c] && solid[r][c - 1] && solid[r][c + 1])) continue;
         if ([...usedCols].some((u) => Math.abs(u - c) < 3)) continue;
+        if (crowd(c, top, bottom)) continue;
         ladders.push({ x: c, top, bottom });
         usedCols.add(c);
         break;
@@ -920,7 +1011,7 @@
         for (let rr = top + 1; rr < top + 5; rr++) if (solid[rr][c] || solid[rr][c - 1] || solid[rr][c + 1]) clear = false;
         // the floor under its end must be there, so you can reach up or jump to it
         if (!solid[top + 5] || !solid[top + 5][c] || !solid[top + 5][c - 1] || !solid[top + 5][c + 1]) clear = false;
-        if (!clear) continue;
+        if (!clear || crowd(c, top, top + 5)) continue;
         ladders.push({ x: c, top, bottom: top + ri(3, 4), rope: true });
         usedCols.add(c);
         break;
@@ -937,7 +1028,7 @@
         if ([...usedCols].some((u) => Math.abs(u - c) < 3)) continue;
         let clear = true;
         for (let rr = top + 1; rr < bottom; rr++) if (solid[rr][c]) clear = false;
-        if (!clear) continue;
+        if (!clear || crowd(c, top, bottom)) continue;
         ladders.push({ x: c, top, bottom, pole: true });
         usedCols.add(c);
         break;
@@ -1178,7 +1269,13 @@
     // Worst case: every booby trap has gone off, and no bridge has appeared.
     const worst = lv.solid.map((row) => row.slice());
     for (const e of lv.effects || []) if (e.type === 'vanish') applyEffect(worst, e);
-    if (lv.style === 'bridge') {
+    if (lv.puzzle) {
+      // Rules 15 bridge puzzle: something must wait for a switch, and the switches'
+      // orders are followed by validateEffects; here, everything once all are built.
+      const start = reachable(lv, worst);
+      if (lv.bolts.every((b) => start.has(b.floor + ',' + b.x))) return false;
+      for (const e of lv.effects) if (e.type === 'bridge') applyEffect(worst, e);
+    } else if (lv.style === 'bridge') {
       // Check the closed deck and the opened deck separately. This style has
       // one permanent switch, and the destination has to depend on it.
       const bridge = lv.effects[0];
@@ -1292,14 +1389,392 @@
     return true;
   }
 
+  // ---------- rules 15 (docs/RULES15.md) ----------
+
+  // Bolts: 8 on level 1, one more every third level, at most 12 (busy levels 14).
+  function boltCap15(level, style) {
+    return Math.min(12, 8 + Math.floor((level - 1) / 3)) + (style === 'busy' ? 2 : 0);
+  }
+
+  // The danger ramp, all the way up: how many bullets, how often, how fast; and
+  // the same for boulders.
+  function ramp15(level) {
+    const L = level;
+    return {
+      sparks: L <= 2 ? 1 : L < 16 ? 2 : L < 32 ? 3 : L < 55 ? 4 : 5,
+      interval: L <= 10 ? 5 : L <= 20 ? 5 - (L - 10) * 0.15 : L <= 40 ? 3.5 - (L - 20) * 0.05 : Math.max(1.8, 2.5 - (L - 40) * 0.035),
+      speed: Math.min(75, 26 + 1.8 * Math.min(L, 18) + 0.5 * Math.max(0, L - 18)),
+      stoneInterval: L <= 10 ? 4 : L <= 20 ? 4 - (L - 10) * 0.1 : L <= 40 ? 3 - (L - 20) * 0.05 : Math.max(1.4, 2 - (L - 40) * 0.03),
+      stoneSpeed: Math.min(70, 30 + L * 1.2),
+    };
+  }
+
+  // Walls: none to level 5, then on more and more levels, most of them by level 30.
+  const wallChance15 = (level) => (level <= 5 ? 0 : Math.min(0.85, 0.15 + (level - 6) * 0.03));
+
+  // The new threats. Each debuts alone, on its own level between 4 and 18 (in a
+  // shuffled order for each run, favourites first more often), then joins the mix:
+  // up to one extra a level to level 20, two to level 35, three after. The bolt
+  // stealer, once it has turned up, comes on every level whose par time runs out.
+  const THREATS15 = ['pit', 'live', 'vent', 'hands', 'stealer', 'drone', 'turret', 'magnet'];
+  function threatOrder15(runSeed, weights) {
+    const rnd = mulberry32((runSeed ^ 0x7e4ea7) >>> 0);
+    const w = (t) => weightOf(weights && weights.threat, t);
+    // weighted shuffle: a random key per threat, raised to 1 / its weight
+    return THREATS15.map((t) => ({ t, key: Math.pow(rnd(), 1 / w(t)) })).sort((a, b) => b.key - a.key).map((o) => o.t);
+  }
+  function threatDebut15(runSeed, weights) {
+    const debut = {};
+    threatOrder15(runSeed, weights).forEach((t, i) => { debut[t] = 4 + 2 * i; });
+    return debut;
+  }
+  function threatsFor15(level, runSeed, weights, rnd) {
+    const debut = threatDebut15(runSeed, weights);
+    const first = THREATS15.find((t) => debut[t] === level);
+    if (first) return first === 'stealer' ? [] : [first];
+    const known = THREATS15.filter((t) => t !== 'stealer' && debut[t] < level);
+    const most = level <= 20 ? 1 : level <= 35 ? 2 : 3;
+    let n = level <= 20 ? (rnd() < 0.45 ? 1 : 0) : 1 + Math.floor(rnd() * most);
+    const out = [];
+    while (n-- > 0 && known.length) {
+      const t = weightedPick(known, (x) => weightOf(weights && weights.threat, x), rnd());
+      out.push(t);
+      known.splice(known.indexOf(t), 1);
+    }
+    return out;
+  }
+
+  // Everything climbable (ladders, ropes, poles, lifts) as columns and row spans.
+  function climbables(lv) {
+    return [
+      ...lv.ladders.map((l) => ({ x: l.x, top: l.top, bottom: l.bottom })),
+      ...(lv.lifts || []).map((lf) => ({ x: lf.x, top: Math.floor(lf.minY / TILE), bottom: Math.ceil(lf.maxY / TILE) })),
+    ];
+  }
+  // Two climbables closer than 4 columns that share a row.
+  function crowded15(lv) {
+    const cs = climbables(lv);
+    for (let i = 0; i < cs.length; i++) {
+      for (let j = i + 1; j < cs.length; j++) {
+        const a = cs[i], b = cs[j];
+        if (Math.abs(a.x - b.x) < 4 && a.top <= b.bottom && b.top <= a.bottom) return true;
+      }
+    }
+    return false;
+  }
+
+  // Down to the bolt cap, keeping switch and trap bolts (their effects follow).
+  function trimBolts15(lv, cap, rnd) {
+    if (lv.bolts.length <= cap) return;
+    const keep = new Set((lv.effects || []).map((e) => e.bolt));
+    const spare = lv.bolts.map((_, i) => i).filter((i) => !keep.has(i));
+    while (keep.size < cap && spare.length) keep.add(spare.splice(Math.floor(rnd() * spare.length), 1)[0]);
+    const order = lv.bolts.map((_, i) => i).filter((i) => keep.has(i));
+    const index = new Map(order.map((old, i) => [old, i]));
+    lv.bolts = order.map((i) => lv.bolts[i]);
+    for (const e of lv.effects || []) e.bolt = index.get(e.bolt);
+  }
+
+  // More fall-away floors on the styles built without them: a stretch of girder
+  // beside a bolt (not on the bottom floor) drops when the bolt is taken.
+  function addTraps15(lv, want, rnd) {
+    const have = () => lv.effects.filter((e) => e.type === 'vanish').length;
+    const cs = climbables(lv);
+    const order = lv.bolts.map((_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; } // (a seeded shuffle: the same in every browser)
+    for (const bi of order) {
+      if (have() >= want) break;
+      const b = lv.bolts[bi];
+      if (b.floor === FLOORS[0] || lv.effects.some((e) => e.bolt === bi)) continue;
+      for (const dir of rnd() < 0.5 ? [-1, 1] : [1, -1]) {
+        const len = 2 + Math.floor(rnd() * 3);
+        const from = dir > 0 ? b.x + 2 : b.x - 1 - len, to = from + len - 1;
+        if (from < 1 || to > W - 2) continue;
+        let ok = true;
+        for (let x = from - 1; x <= to + 1 && ok; x++) {
+          if (x >= from && x <= to && !lv.solid[b.floor][x]) ok = false;
+          if (lv.bolts.some((o) => o.floor === b.floor && o.x === x)) ok = false;
+          if (cs.some((l) => Math.abs(l.x - x) <= 1 && b.floor >= l.top && b.floor <= l.bottom)) ok = false;
+          if (lv.effects.some((e) => e.row === b.floor && x >= e.from - 1 && x <= e.to + 1)) ok = false;
+        }
+        if (ok) { lv.effects.push({ bolt: bi, type: 'vanish', row: b.floor, from, to }); break; }
+      }
+    }
+  }
+
+  // Rows with girder to stand on (floors and platforms), and their solid runs.
+  function runs15(lv, minLen = 1) {
+    const out = [];
+    for (let r = 2; r < H; r++) {
+      let s = -1;
+      for (let x = 0; x <= W; x++) {
+        const on = x < W && lv.solid[r][x] && !(r > 0 && lv.solid[r - 1][x]);
+        if (on && s < 0) s = x;
+        if (!on && s >= 0) { if (x - s >= minLen) out.push({ row: r, from: s, to: x - 1 }); s = -1; }
+      }
+    }
+    return out;
+  }
+  // Placing each threat on a level; false when it doesn't fit (it's left out).
+  function placeThreat15(lv, t, rnd) {
+    const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+    const cs = climbables(lv);
+    const nearClimb = (c, r, d = 1) => cs.some((l) => Math.abs(l.x - c) <= d && r >= l.top - 1 && r <= l.bottom + 1);
+    const boltNear = (c, r, d = 1) => lv.bolts.some((b) => b.floor === r && Math.abs(b.x - c) <= d);
+    const effectAt = (c, r) => lv.effects.some((e) => e.row === r && c >= e.from - 1 && c <= e.to + 1);
+    const nearStart = (c, r, d) => r === lv.start.row && Math.abs(c - lv.start.x) <= d;
+    const period = (a, b) => Math.round((a + rnd() * (b - a)) * 10) / 10;
+    const add = (key, o) => { (lv[key] = lv[key] || []).push(o); return true; };
+    for (let tries = 0; tries < 60; tries++) {
+      if (t === 'pit') {
+        // a lava pit in the bottom floor: hop it, when the lava's low
+        const r = FLOORS[0], w = ri(2, 3), c0 = ri(4, W - 5 - w);
+        let ok = true;
+        for (let x = c0 - 2; x <= c0 + w + 1 && ok; x++) {
+          if (!lv.solid[r][x] || lv.solid[r - 1][x] || nearClimb(x, r, 1) || boltNear(x, r, 0) || nearStart(x, r, 5) || effectAt(x, r)) ok = false;
+          if ((lv.lifts || []).some((lf) => Math.abs(lf.x - x) <= 1)) ok = false;
+        }
+        if (!ok) continue;
+        for (let x = c0; x < c0 + w; x++) lv.solid[r][x] = false;
+        return add('pits', { row: r, from: c0, to: c0 + w - 1, period: period(3.5, 5.5), phase: rnd() });
+      }
+      if (t === 'live') {
+        // a stretch of girder that carries current on a beat
+        const runs = runs15(lv, 6).filter((u) => u.row !== FLOORS[0] || Math.abs(u.from - lv.start.x) > 8);
+        if (!runs.length) return false;
+        const u = runs[ri(0, runs.length - 1)], len = ri(4, Math.min(7, u.to - u.from - 1));
+        const from = ri(u.from + 1, u.to - len), to = from + len - 1;
+        let ok = true;
+        for (let x = from - 1; x <= to + 1 && ok; x++) if (nearClimb(x, u.row, 1) || nearStart(x, u.row, 4) || effectAt(x, u.row)) ok = false;
+        if (!ok) continue;
+        return add('live', { row: u.row, from, to, period: period(4, 6), phase: rnd() });
+      }
+      if (t === 'vent') {
+        // a vent in a girder that puffs gas straight up
+        const runs = runs15(lv, 3);
+        const u = runs[ri(0, runs.length - 1)], c = ri(u.from, u.to);
+        if (nearClimb(c, u.row, 2) || boltNear(c, u.row, 1) || nearStart(c, u.row, 5) || effectAt(c, u.row)) continue;
+        let clear = true;
+        for (let r = u.row - 3; r < u.row; r++) if (r < 0 || lv.solid[r][c]) clear = false;
+        if (!clear) continue;
+        return add('vents', { row: u.row, x: c, period: period(3.5, 5), phase: rnd() });
+      }
+      if (t === 'hands') {
+        // hands reach up through a gap in a floor
+        const gaps = [];
+        for (const r of new Set(runs15(lv, 4).map((u) => u.row))) {
+          for (let x = 1; x < W - 1; x++) {
+            if (lv.solid[r][x] || !lv.solid[r][x - 1]) continue;
+            let e = x;
+            while (e < W - 1 && !lv.solid[r][e + 1]) e++;
+            if (e - x + 1 <= MAX_GAP && lv.solid[r][e + 1] && !lv.effects.some((f) => f.row === r && f.from <= e && f.to >= x)) gaps.push({ row: r, from: x, to: e });
+            x = e;
+          }
+        }
+        // (no small gaps: just past the end of a platform, where you'd step off)
+        if (!gaps.length) {
+          for (const u of runs15(lv, 4)) {
+            if (u.row === FLOORS[0]) continue;
+            if (u.to <= W - 4 && !lv.solid[u.row][u.to + 1] && !lv.solid[u.row][u.to + 2]) gaps.push({ row: u.row, from: u.to + 1, to: u.to + 2 });
+            if (u.from >= 3 && !lv.solid[u.row][u.from - 1] && !lv.solid[u.row][u.from - 2]) gaps.push({ row: u.row, from: u.from - 2, to: u.from - 1 });
+          }
+          for (let i = gaps.length - 1; i >= 0; i--) if (lv.effects.some((f) => f.row === gaps[i].row && f.from <= gaps[i].to && f.to >= gaps[i].from)) gaps.splice(i, 1);
+        }
+        if (!gaps.length) return false;
+        const g = gaps[ri(0, gaps.length - 1)];
+        if ((lv.hands || []).some((h) => h.row === g.row && h.from === g.from)) continue;
+        return add('hands', { row: g.row, from: g.from, to: g.to, period: period(4.5, 6.5), phase: rnd() });
+      }
+      if (t === 'drone') {
+        // a drone that hovers along one floor, away from where the robot starts
+        const runs = runs15(lv, 7).filter((u) => u.row !== FLOORS[0] || Math.max(Math.abs(u.from - lv.start.x), Math.abs(u.to - lv.start.x)) >= 14);
+        if (!runs.length) return false;
+        const u = runs[ri(0, runs.length - 1)];
+        if ((lv.drones || []).some((d) => d.row === u.row)) continue;
+        // it starts at the end further from the robot's start
+        const far = u.row !== lv.start.row ? (rnd() < 0.5 ? u.from : u.to) : Math.abs(u.from - lv.start.x) > Math.abs(u.to - lv.start.x) ? u.from : u.to;
+        return add('drones', { row: u.row, from: u.from, to: u.to, x: far * TILE + 4 });
+      }
+      if (t === 'turret') {
+        // a turret in the wall, firing along its floor at leg height
+        const side = rnd() < 0.5 ? -1 : 1, edge = side < 0 ? 0 : W - 1;
+        // (mounted in the wall at any floor's height, the floor needn't reach it)
+        const rows = [...new Set(runs15(lv, 4).filter((u) => u.row !== FLOORS[0] && u.row >= 4).map((u) => u.row))];
+        if (!rows.length) continue;
+        const row = rows[ri(0, rows.length - 1)];
+        if ((lv.turrets || []).some((q) => q.row === row) || nearClimb(edge, row, 2)) continue;
+        lv.walls = true;
+        return add('turrets', { row, side, period: period(3.5, 5), phase: rnd() });
+      }
+      if (t === 'magnet') {
+        // a magnet under a girder, pulling the robot sideways on the floor below,
+        // near a gap or an edge if there is one
+        const runs = runs15(lv, 8);
+        const u = runs[ri(0, runs.length - 1)], c = ri(u.from + 2, u.to - 2);
+        let ceil = -1;
+        for (let r = u.row - 4; r >= u.row - 7 && r >= 1; r--) if (lv.solid[r][c]) { ceil = r; break; }
+        if (ceil < 0 || nearStart(c, u.row, 8) || (lv.magnets || []).some((m) => m.row === u.row)) continue;
+        let blocked = false;
+        for (let r = ceil + 1; r < u.row; r++) if (lv.solid[r][c]) blocked = true;
+        if (blocked) continue;
+        return add('magnets', { row: u.row, x: c, ceil, range: 6 });
+      }
+      return false;
+    }
+    return false;
+  }
+
+  // Names: a bigger pool for each style, and none used twice in one run. The run
+  // takes each style's names in its own shuffled order; past that, made-up ones.
+  const STYLE_NAMES15 = {
+    classic: ['NUTS AND BOLTS', 'HARD HAT AREA', 'NINE TO FIVE', 'OVERTIME', 'TOOLBOX', 'ON THE LEVEL', 'BUILDING SITE', 'DAY SHIFT', 'CLOCKING IN', 'TEA BREAK', 'GROUND FLOOR', 'THE FOREMAN', 'BLUEPRINT', 'STEEL TOE', 'SPIRIT LEVEL', 'TAPE MEASURE'],
+    mirror: ['MIRROR MIRROR', 'BOTH SIDES NOW', 'LOOKING GLASS', 'TWIN PEAKS', 'HALF AND HALF', 'EVEN STEVEN', 'SEESAW', 'BALANCING ACT', 'REFLECTIONS', 'DOUBLE TAKE', 'SYMMETRY', 'LEFT RIGHT', 'PAIRED UP', 'ECHO ECHO', 'SPLIT SCREEN', 'TWO OF A KIND'],
+    bridge: ['BRIDGE SHIFT', 'FLIP THE SWITCH', 'MIND THE BRIDGE', 'OPEN SESAME', 'OTHER SIDE', 'CLOSE THE GAP', 'SPAN IT', 'DRAWBRIDGE', 'BUILD AS YOU GO', 'KEY TO IT', 'ONE AT A TIME', 'ORDER, ORDER!', 'SWITCHED ON', 'CROSSING POINT', 'TOLL BRIDGE', 'MISSING LINK'],
+    lifts: ['GOING UP', 'UPS AND DOWNS', 'LIFT OFF', 'ELEVATOR PITCH', 'RUSH HOUR', 'MIND THE DOORS', 'FLOOR SHOW', 'HIGH RISE', 'TRANSFER SHIFT', 'PATERNOSTER', 'DUMB WAITER', 'GOODS LIFT', 'CAGE RIDE', 'SHAFT WORK', 'LEVEL BEST', 'HOIST AWAY'],
+    stones: ['ROCK AND ROLL', 'STONE ME', 'ROCKFALL', 'HARD HAT ZONE', 'FALLING BITS', 'PLINK PLONK', 'LOOK UP!', 'LOOSE GRAVEL', 'UNDER COVER', 'TAKE SHELTER', 'ROCK BOTTOM', 'HEADS UP', 'QUARRY', 'SCREE', 'PEBBLE STORM', 'ROLLING STOCK'],
+    swings: ['HANG TIME', 'LET GO!', 'IN THE SWING', 'PENDULUM', 'ROPE TRICK', 'TICK TOCK', 'TRAPEZE', 'JUNGLE GYM', 'SWING LOW', 'FLYING LEAP', 'BIG SWING', 'LIANA', 'OVER THE TOP', 'TIMING IS ALL', 'BACK SWING', 'HIGH WIRE'],
+    roomy: ['OPEN PLAN', 'ROOM TO BREATHE', 'UPHILL', 'HILL STREET', 'ROLLING HILLS', 'SLOPES', 'FRESH AIR', 'GENTLE RISE', 'HUMPBACK', 'THE DOWNS', 'MOLEHILLS', 'BUMPY RIDE', 'OVER THE HILL', 'HILLTOP', 'SPEED BUMPS', 'LUMPY'],
+    ropes: ['LEARN THE ROPES', 'ROPE A DOPE', 'HANG ON', 'NO LADDERS', 'POLE VAULT', 'FIREMAN', 'KNOTTY', 'TIGHTROPE', 'SLIDE RULE', 'HAND OVER HAND', 'CLIMBING FRAME', 'ROPE WALK', 'SLIPPERY POLE', 'FIRE STATION', 'TIED UP', 'LOOSE ENDS'],
+    towers: ['TALL ORDER', 'SKYSCRAPER', 'HIGH LADDERS', 'UP AND AWAY', 'LONG CLIMB', 'THE TOWERS', 'BIG LADDERS', 'ALL THE WAY UP', 'STEEPLEJACK', 'CHIMNEY SWEEP', 'BELL TOWER', 'LOOKOUT', 'SPIRES', 'WATCHTOWER', 'LIGHTHOUSE', 'TOP FLOOR'],
+    open: ['ISLANDS', 'STEPPING STONES', 'WIDE OPEN SPACES', 'ARCHIPELAGO', 'FLOATING', 'SCATTERED', 'MIND THE GAPS', 'OUT ON A LIMB', 'ODD ISLANDS', 'LILY PADS', 'SKY HOOKS', 'ADRIFT', 'FAR APART', 'HOPSCOTCH', 'CLOUD NINE', 'AIRSPACE'],
+    busy: ['CROWDED HOUSE', 'BUSY BEES', 'PACKED IN', 'CLUTTER', 'JAM PACKED', 'LITTLE STEPS', 'HUSTLE', 'ELBOW ROOM', 'BEEHIVE', 'ANTHILL', 'RUMMAGE SALE', 'OVERBOOKED', 'BUSY SIGNAL', 'TRAFFIC JAM', 'FULL HOUSE', 'SARDINES'],
+    switchback: ['SWITCHBACK', 'TO AND FRO', 'LONG WAY ROUND', 'HAIRPINS', 'DOUBLE BACK', 'WINDING UP', 'ZIG AND ZAG', 'SERPENTINE', 'U-TURN', 'MOUNTAIN PASS', 'THE SNAKE', 'BACKTRACK', 'SCENIC ROUTE', 'SWITCHED ROUND', 'TURN AROUND', 'THE LONG HAUL'],
+    offset: ['OFFSET TOWERS', 'OUT OF STEP', 'TWIN TOWERS', 'CROSSOVER', 'STAGGERED', 'SIDE BY SIDE', 'HALF STEPS', 'LEAPFROG', 'ODD ONE OUT', 'OFF KILTER', 'LOPSIDED', 'SKEW WHIFF', 'NEIGHBOURS', 'GO BETWEEN', 'CROSS OVER', 'PIGGYBACK'],
+    ledges: ['STEP RIGHT UP', 'LEDGE END', 'MIND THE STEP', 'SHELF LIFE', 'UP A NOTCH', 'STAIRWAY', 'STEPPING OUT', 'HOP, SKIP, JUMP', 'WINDOWSILL', 'BOOKSHELF', 'MANTELPIECE', 'CLIFF EDGE', 'TOEHOLDS', 'FOOTHOLDS', 'PERCHES', 'BALCONIES'],
+    pieces: ['PIECEWORK', 'BIT BY BIT', 'HALFWAY HOUSE', 'MIX AND MATCH', 'ODDS AND ENDS', 'STEP BY STEP', 'PATCHWORK', 'JIGSAW', 'SPARE PARTS', 'BITS AND BOBS', 'FLAT PACK', 'SOME ASSEMBLY', 'KIT FORM', 'SHORT CUTS', 'IN STAGES', 'PART WAY'],
+    chains: ['CHAIN REACTION', 'HANG IN THERE', 'LINK UP', 'POLE POSITION', 'CHAIN GANG', 'MONKEY BARS', 'DANGLING', 'SNAP THE LINK', 'CHAINED UP', 'HEAVY METAL', 'ANCHORS AWEIGH', 'WEAK LINK', 'SWING BARS', 'CHAIN STORE', 'IRON CURTAIN', 'GANTRY'],
+    traps: ['MIND THE GAP', 'NOW YOU SEE IT', 'BOOBY TRAPS', 'TRAPDOOR TANGO', 'LOOSE BOLTS', 'FALSE FLOOR', 'SPRUNG!', 'WATCH YOUR STEP', 'TRAPDOORS', 'THIN ICE', 'CAVE IN', 'SINKHOLE', 'TRIPWIRE', 'GIVE WAY', 'HOLLOW GROUND', 'SNAP!'],
+  };
+  const NAME_ADJ15 = ['RUSTY', 'WOBBLY', 'GIDDY', 'SHAKY', 'LUCKY', 'SNEAKY', 'DIZZY', 'MIGHTY', 'LOOSE', 'BOUNCY', 'CREAKY', 'TIPSY', 'NIFTY', 'HASTY', 'JOLLY', 'GRUMPY', 'SLEEPY', 'NOISY', 'SHINY', 'FUZZY', 'CHEEKY', 'BRAVE', 'SILLY', 'ROWDY'];
+  const NAME_NOUN15 = ['GIRDERS', 'RAFTERS', 'RIVETS', 'BEAMS', 'SCAFFOLD', 'HEIGHTS', 'WORKS', 'YARD', 'JUNCTION', 'GEARS', 'SPROCKETS', 'PISTONS', 'WIDGETS', 'COGS', 'SPANNERS', 'PULLEYS', 'WINCHES', 'FURNACE', 'FOUNDRY', 'BOILERS'];
+  function shuffled15(list, seed) {
+    const rnd = mulberry32(seed >>> 0), a = list.slice();
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+  function nameHash(s) { let h = 2166136261; for (const ch of s) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return h >>> 0; }
+  // the name of level n in a run: count how often its style (and the made-up
+  // names) came up before it in this run
+  function levelName15(level, styleOf, runSeed) {
+    if (level === 1) return 'FIRST SHIFT';
+    const used = {}; let made = 0, style = '';
+    for (let n = 2; n <= level; n++) {
+      style = styleOf(n);
+      const pool = STYLE_NAMES15[style] || STYLE_NAMES15.classic;
+      used[style] = (used[style] || 0) + 1;
+      if (used[style] > pool.length) made++;
+    }
+    const pool = STYLE_NAMES15[style] || STYLE_NAMES15.classic, k = used[style];
+    if (k <= pool.length) return shuffled15(pool, runSeed ^ nameHash(style))[k - 1];
+    const combos = shuffled15(NAME_ADJ15.flatMap((a) => NAME_NOUN15.map((b) => a + ' ' + b)), runSeed ^ 0xadd5);
+    return combos[(made - 1) % combos.length];
+  }
+
+  // A little binary heap of [key, ...] arrays, least key first.
+  class Heap {
+    constructor() { this.a = []; }
+    get size() { return this.a.length; }
+    push(x) {
+      const a = this.a; a.push(x);
+      for (let i = a.length - 1; i > 0;) { const p = (i - 1) >> 1; if (a[p][0] <= a[i][0]) break; [a[p], a[i]] = [a[i], a[p]]; i = p; }
+    }
+    pop() {
+      const a = this.a, top = a[0], last = a.pop();
+      if (a.length) {
+        a[0] = last;
+        for (let i = 0; ;) {
+          const l = 2 * i + 1, r = l + 1;
+          let m = i;
+          if (l < a.length && a[l][0] < a[m][0]) m = l;
+          if (r < a.length && a[r][0] < a[m][0]) m = r;
+          if (m === i) break;
+          [a[m], a[i]] = [a[i], a[m]]; i = m;
+        }
+      }
+      return top;
+    }
+  }
+
+  // Par time, in seconds at speed 4: about twice a direct, careful route that
+  // picks up every bolt nearest-first (with every bridge built), tightening a
+  // little with the level number.
+  function par15(lv, level) {
+    const solid = lv.solid.map((row) => row.slice());
+    for (const e of lv.effects || []) if (e.type === 'bridge') applyEffect(solid, e);
+    // at speed 4 the robot walks (and falls) a tile in 8 frames and climbs one in 16
+    const cost = (r, c, r2, c2) => (Math.abs(c2 - c) * 8 + (r2 < r ? (r - r2) * 16 : (r2 - r) * 8)) / 60;
+    const dist = (r0, c0) => {
+      const d = new Map([[r0 * W + c0, 0]]), done = new Set(), heap = new Heap();
+      heap.push([0, r0, c0]);
+      while (heap.size) {
+        const [t, r, c] = heap.pop();
+        const k = r * W + c;
+        if (done.has(k)) continue;
+        done.add(k);
+        for (const [r2, c2] of moves(lv, solid, r, c)) {
+          const k2 = r2 * W + c2, t2 = t + cost(r, c, r2, c2);
+          if (!d.has(k2) || t2 < d.get(k2)) { d.set(k2, t2); heap.push([t2, r2, c2]); }
+        }
+      }
+      return d;
+    };
+    let at = [lv.start.row, lv.start.x], total = 0;
+    const left = lv.bolts.map((b) => [b.floor, b.x]);
+    while (left.length) {
+      const d = dist(at[0], at[1]);
+      let bi = 0, best = Infinity;
+      left.forEach(([r, c], i) => { const t = d.has(r * W + c) ? d.get(r * W + c) : 30; if (t < best) { best = t; bi = i; } });
+      total += best;
+      at = left.splice(bi, 1)[0];
+    }
+    return Math.max(25, Math.round((total * 2 + 8) * (1 - Math.min(0.2, level * 0.004))));
+  }
+
+  // The rules 15 extras, on a level that's been built: null when it can't take them.
+  function extras15(lv, level, seed, lenient, runSeed, weights) {
+    const rnd = mulberry32(seed ^ 0x15f00d);
+    if (crowded15(lv)) return null;
+    lv.effects = lv.effects || [];
+    trimBolts15(lv, boltCap15(level, lv.style), rnd);
+    if (!lv.bonus) addTraps15(lv, level < 3 ? 1 : Math.min(4, 2 + Math.floor(level / 12)), rnd);
+    // bullets or boulders, and from level 20 now and then both
+    const ramp = ramp15(level);
+    let stones = lv.style === 'stones', sparks = stones ? (level >= 25 ? 1 : 0) : ramp.sparks;
+    if (!stones && level >= 3) {
+      const both = level >= 20 && rnd() < Math.min(0.3, (level - 19) * 0.02);
+      if (both) { stones = true; sparks = Math.max(1, ramp.sparks - 1); } else if (rnd() < 0.45) { stones = true; sparks = 0; }
+    }
+    Object.assign(lv, {
+      rules: 15, stones, maxSparks: sparks, sparkInterval: ramp.interval, sparkSpeed: ramp.speed,
+      stoneInterval: ramp.stoneInterval, stoneSpeed: ramp.stoneSpeed,
+      walls: rnd() < wallChance15(level),
+    });
+    if (runSeed !== undefined) {
+      lv.threats = [];
+      const debut = threatDebut15(runSeed, weights);
+      for (const t of threatsFor15(level, runSeed, weights, rnd)) {
+        if (placeThreat15(lv, t, rnd)) lv.threats.push(t);
+        else if (debut[t] === level && !lenient) return null; // a debut has to happen: try another layout
+      }
+      lv.stealers = level >= debut.stealer;
+      lv.name = levelName15(level, (n) => (n === level ? lv.style : styleV8(n, 0, undefined, undefined, 15, runSeed, weights)), runSeed);
+    }
+    return lv;
+  }
+
   // kind 'bonus': a bonus stage (rules 3).
   // runSeed (rules 14): the run's seed, which sets the order of the styles.
-  function generateLevel(level, seed, rules = RULES, kind, style, runSeed) {
+  // weights (rules 15): from favourites, frozen into the run (see weightOf).
+  function generateLevel(level, seed, rules = RULES, kind, style, runSeed, weights) {
     let s = seed === undefined ? seedFor(level) : seed >>> 0;
-    for (let attempt = 0; attempt < 50; attempt++) {
-      const lv = build(level, s, rules, kind, style, runSeed);
+    const extras = rules >= 15 && !kind;
+    for (let attempt = 0; attempt < (rules >= 15 ? 80 : 50); attempt++) {
+      let lv = build(level, s, rules, kind, style, runSeed, weights);
+      // (the last tries let the level go without a debut that won't fit)
+      if (lv && extras) lv = extras15(lv, level, s, attempt >= 60, runSeed, weights);
       if (lv && (rules < 12 || dockLifts(lv)) && validate(lv)) {
-        if (rules >= 10 && lv.maxSparks > 0) {
+        if (extras) lv.par = par15(lv, level);
+        if (rules >= 10 && rules < 15 && lv.maxSparks > 0) {
           lv.maxSparks = Math.min(2, lv.maxSparks);
           lv.sparkInterval = Math.max(5, lv.sparkInterval);
         }
@@ -1312,7 +1787,7 @@
   }
 
 
-  const api = { W, H, TILE, FLOORS, MAX_GAP, STYLES, PRACTICE_STYLES, RULES, levelName, seedFor, difficulty, generateLevel, validate, reachable, applyEffect };
+  const api = { W, H, TILE, FLOORS, MAX_GAP, STYLES, PRACTICE_STYLES, RULES, THREATS15, levelName, seedFor, difficulty, generateLevel, validate, reachable, applyEffect, threatDebut15, ramp15 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Level = api;
 })(typeof window !== 'undefined' ? window : globalThis);
