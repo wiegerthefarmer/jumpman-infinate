@@ -765,7 +765,7 @@
       const record = game.record;
       game.weightsPending = true;
       const day = (game.run.daily ? code : Runs.dailyCode()).slice(6);
-      Online.favWeights(new Date(day + 'T05:00:00Z')).then(
+      Promise.resolve().then(() => Online.favWeights(new Date(day + 'T05:00:00Z'))).then(
         (w) => { if (game.record === record) { game.run.weights = record.weights = w; } },
         () => {},
       ).finally(() => { if (game.record === record) game.weightsPending = false; });
@@ -4074,12 +4074,13 @@
       'CONTINUE TO LEVEL ' + game.shop.nextLevel,
     ];
     centre('BOLT STORE', 2, K.YELLOW, 2);
-    centre('BOLTS ' + game.crewBolts + '   LIVES ' + game.lives, 5, K.WHITE);
+    centre('BOLTS ' + game.crewBolts + '   LIVES ' + game.lives, game.run.rules >= 15 ? 4.5 : 5, K.WHITE);
     if (game.run.rules >= 15) {
       // what this bot wears, and what's waiting for the next one
       const sp = game.upgrades.spare || { shields: 0, boots: 0, rotors: 0 };
-      centre('ON BOT: SHIELD ' + shields + ' BOOTS ' + boots + ' GLIDES ' + rotor, 7, K.LBLUE);
-      centre('SPARES: SHIELD ' + sp.shields + ' BOOTS ' + sp.boots + ' ROTOR ' + sp.rotors, 8, K.GREY);
+      const list = (items) => items.filter(([n]) => n > 0).map(([n, what]) => what).join(', ') || 'NOTHING';
+      centre('THIS BOT: ' + list([[shields, 'SHIELD'], [boots, 'BOOTS'], [rotor, rotor + ' GLIDES']]), 6, K.LBLUE);
+      centre('SPARES: ' + list([[sp.shields, sp.shields + ' SHIELD'], [sp.boots, sp.boots + ' BOOTS'], [sp.rotors, sp.rotors + ' ROTOR']]), 7.25, K.GREY);
     } else centre('SHIELDS ' + shields + '  BOOTS ' + boots + '  ROTOR ' + rotor, 7, K.LBLUE);
     lines.forEach((line, i) => {
       const selected = i === game.shop.choice;

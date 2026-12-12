@@ -94,3 +94,13 @@ Enemies:
 - Local scores and replays are removed.
 - **Dev clearing** (never a player feature): `scripts/clear-runs.js` takes initials and a date. It lists the matching documents (`runs/`, `scores/`, `daily-YYYY-MM-DD/`, MINE and favourites) and deletes them only with `--yes`. It signs in with a Firebase service-account key kept outside the repo (for example `~/.config/botman/admin.json`), which bypasses the security rules. On 2026-12-12 that clears WAV's run 457153277158.
 - **Resign** (pause menu): ends the run as a game over, so its score is posted and initials entered as usual. Quit still throws the run away.
+
+## As built (notes)
+
+- The bolt stealer, once it has debuted, comes on every level whose par runs
+  out; it never takes a bridge switch.
+- Level 1 isn't weighted by favourites: it's made before they've been fetched.
+- Favourites are posted when the run ends (a quit run keeps its level
+  favourites, without a replay to watch).
+- Walls before level 6 only come with a turret, which needs one.
+- The level-clear dialog stays up 3.6 s (2.6 before) so there's time to favourite.

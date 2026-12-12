@@ -289,9 +289,23 @@ old long replay text.
   Shift, Under Cover, Switchback and Offset Towers, alternates featured and quieter
   Normal levels, and checks reachable pickup orders. Rules 9 adds boulder bounces.
   Rules 13 adds swinging ropes, and rules 14 generates the route styles and
-  shuffles the style order for each run.
+  shuffles the style order for each run. Rules 15 is the big difficulty pass
+  (below, and [`docs/RULES15.md`](docs/RULES15.md)).
   Dailies on December 11 use rules 12. Dailies starting December 12, new random
-  and shared-code Normal runs, and Practice use rules 14.
+  and shared-code Normal runs, and Practice use rules 15.
+- **Rules 15:** fewer bolts (8 rising to 12 a level); bullets and boulders keep
+  ramping all the way up (2 bullets every 5 s to level 10, 3 every 3.5 s by 20,
+  4 every 2.5 s by 40), and from level 3 a level's hazard is bullets or
+  boulders, on any style, with both now and then from level 20. From level 6
+  more and more levels are walled at the edges (a girder column) instead of
+  wrapping round (chevrons mark a tunnel). Ladders keep 4 columns apart; more
+  floors fall away. Bridge levels are puzzles of two or three cyan switches,
+  each closing its own gap. Eight new threats debut one at a time between
+  levels 4 and 18, each explained on its first intro, then mix in (up to two a
+  level after 20, three after 35): lava pits, live girders, gas vents, hell
+  hands, drones, wall turrets, magnets (crouch to hold on), and bolt stealers,
+  which come once a level's par time (the bar under BOLTS) runs out and fly off
+  with a marked bolt. Level names never repeat in a run.
 - **Sparks:** in rules 10, at most two sparks are active, including ones about to
   enter. Spawns are at least four seconds apart and sparks flash before firing
   along the robot's row or column.
@@ -345,6 +359,12 @@ old long replay text.
   to level 3. Hold Jump while falling to slow your descent and steer with
   Left or Right. It can recover a fall-induced tumble. At the store only, a spare life can be
   salvaged for 20 bolts. The run summary lists upgrades bought and lives salvaged.
+- **Upgrades in rules 15:** a bot wears one of each: a shield, jump boots, a
+  rotor with 3 glides (a glide is used up when it ends). Buying one the bot
+  already has puts a spare in the Bot Bay (up to 3 of each), and the next bot
+  goes up wearing one of each spare. So a broken shield isn't replaced until the
+  next bot. The display case shows the rotor's glides left, with a green dot
+  for each spare.
 - **Upgrades in rules 14:** upgrades are fitted to the bot, so they're all
   lost when it is (a fall that's caught, or a bonus stage that ends, costs
   nothing). A shield charge now stops any hazard (bullets, crawlers and
@@ -373,28 +393,34 @@ leaderboard on a free Firebase project:
 - an all-time table and a table for each day's daily run;
 - every posted score comes with its replay, so anyone can watch how it was earned.
 
-The setup steps are in [`docs/ONLINE.md`](docs/ONLINE.md). Offline play keeps the
-local score table and any game saved with Save and quit.
+The setup steps are in [`docs/ONLINE.md`](docs/ONLINE.md). A game saved with
+Save and quit stays in the browser.
 
 ## High scores
 
-The top 8 scores are kept in your browser. If you make the table, you enter three
-initials: up/down changes a letter, left/right moves between letters, and fire
-finishes; typing works too. Your initials are remembered after the first time
-and also sign your world runs. With the world database on, only the world tables are shown and the title shows
-the WORLD BEST. Whenever a score makes the world's top 10 (today's, on a daily
-run), you enter initials, already filled in with the ones you used last.
+Every finished run is posted online with its replay (quitting throws a run away;
+**End run and score it** on the pause menu ends it and counts it, for when you're
+out of time). The first time, you enter three initials: up/down changes a
+letter, left/right moves between letters, and fire finishes; typing works too.
+They're remembered and sign your runs; you're asked again whenever a score makes
+the world's top 10 (today's, on a daily run). The tables are WORLD, DAILY, MINE
+(your best runs, by your initials), ENDLESS and CLIMB. Nothing is kept in the
+browser any more; the old local table and ghosts are cleared away. (Offline, with
+no world database, there's a local table again.)
 
-World scores link to the recording. Pick a score with up/down and press fire, or
-click it, to open its watch and race options. On the local table, press R to play
-the selected score's run code again if it has one.
+Scores link to the recording. Pick a score with up/down and press fire, or click
+it, to open its watch and race options. Racing a run shows its robot as a
+see-through grey **ghost**, where it was at that same moment of play on each level.
 
-**Ghost:** when you play a run code again on your own (one player), a see-through
-grey robot races you: your best run so far on that code, where it was at that same
-moment of play on each level (it starts every level when you do), shown whenever
-it's on the same level as you. The level intro says
-"GHOST: YOUR BEST" and its score. Your best run on each of your eight most recent
-codes is kept, and a better run replaces it.
+**Favourites (rules 15):** press F (or tap the line) on a LEVEL CLEAR to
+favourite that level, or on the run summary to favourite the whole run. They're
+posted when the run ends, under your initials, and listed under F: FAVOURITES in
+the replay menu: fire plays a level again (one level, like Practice) and W
+watches it (the run's replay, raced through to that level). Everyone's level
+favourites also weight what later days' runs are made of: each new run fetches
+them (up to the day before) and the styles and threats people liked come up
+more; the weights are stored with the run, so its replay rebuilds the same
+levels.
 
 ## Play
 
