@@ -4,3 +4,7 @@ node_modules/
 .firebase/
 firebase-debug*.log
 firestore-debug.log
+
+# a Firebase admin key for scripts/clear-runs.js must never be committed
+admin*.json
+*service-account*.json

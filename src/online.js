@@ -12,6 +12,33 @@
   const TIMEOUT_MS = 8000;
   const PRESENT_MS = 150000; // seen in the last two and a half minutes: playing now
 
+  // Favourites weights from favourite documents' fields ({kind, style, threats}).
+  function weightsFrom(list) {
+    const style = {}, threat = {};
+    for (const f of list) {
+      if (f.kind !== 'level') continue;
+      if (f.style) style[f.style] = (style[f.style] || 0) + 1;
+      for (const t of String(f.threats || '').split(',').filter(Boolean)) threat[t] = (threat[t] || 0) + 1;
+    }
+    const scale = (counts) => {
+      const top = Math.max(0, ...Object.values(counts));
+      const out = {};
+      for (const [k, n] of Object.entries(counts)) out[k] = Math.round((1 + (3 * n) / top) * 100) / 100;
+      return out;
+    };
+    return Object.keys(style).length || Object.keys(threat).length ? { style: scale(style), threat: scale(threat) } : null;
+  }
+  function parseWeights(raw) {
+    if (typeof raw !== 'string' || !raw) return null;
+    try {
+      const w = JSON.parse(raw), out = { style: {}, threat: {} };
+      for (const part of ['style', 'threat']) {
+        for (const [k, v] of Object.entries((w && w[part]) || {})) if (/^[a-z]{1,16}$/.test(k) && Number.isFinite(v)) out[part][k] = Math.max(1, Math.min(4, v));
+      }
+      return out;
+    } catch (e) { return null; }
+  }
+
   function create(config, fetchImpl) {
     const cfg = config || {};
     const doFetch = fetchImpl || (root.fetch && root.fetch.bind(root));
@@ -72,9 +99,11 @@
       const lava = run.mode === 'lava';
       // the rules the run was played under (runs without it are from rules 1)
       const rules = Number.isInteger(run.rules) && run.rules > 1 ? { rules: int(run.rules) } : {};
+      // (rules 15: the favourites weights its levels were made with)
+      const weights = run.weights ? { weights: str(JSON.stringify(run.weights)) } : {};
       const row = { ...head, run: str(run.id) };
       const documents = [
-        [`runs/${run.id}`, { ...head, replay: str(run.replay), track: str(run.track || ''), ...target, ...rules, ...(lava ? { mode: str('lava') } : {}) }],
+        [`runs/${run.id}`, { ...head, replay: str(run.replay), track: str(run.track || ''), ...target, ...rules, ...weights, ...(lava ? { mode: str('lava') } : {}) }],
         [`${lava ? 'endless' : 'scores'}/${run.id}`, row],
       ];
       if (run.code.startsWith('DAILY-')) {
@@ -116,7 +145,91 @@
       const doc = await call(`${base}/runs/${id}?${key}`, { method: 'GET' });
       const f = plain(doc.fields);
       if (typeof f.replay !== 'string') return null;
-      return { ...clean({ ...f, run: id }), id, replay: f.replay, track: typeof f.track === 'string' ? f.track : '', target: Number(f.target) || 0, mode: f.mode === 'lava' ? 'lava' : '', rules: Number(f.rules) || 1 };
+      return { ...clean({ ...f, run: id }), id, replay: f.replay, track: typeof f.track === 'string' ? f.track : '', target: Number(f.target) || 0, mode: f.mode === 'lava' ? 'lava' : '', rules: Number(f.rules) || 1, weights: parseWeights(f.weights) };
+    }
+
+    // One player's best normal runs (MINE), by their initials.
+    async function mine(name, limit = 10) {
+      if (!on || !/^[A-Z0-9.! ]{1,3}$/.test(name || '')) return null;
+      const query = {
+        structuredQuery: {
+          from: [{ collectionId: 'scores' }],
+          select: { fields: ['name', 'score', 'level', 'code', 'speeds', 'run'].map((fieldPath) => ({ fieldPath })) },
+          where: { fieldFilter: { field: { fieldPath: 'name' }, op: 'EQUAL', value: str(name) } },
+          limit: 500,
+        },
+      };
+      const rows = await call(`${base}:runQuery?${key}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(query),
+      });
+      return (Array.isArray(rows) ? rows : []).filter((r) => r && r.document)
+        .map((r) => clean({ id: r.document.name, ...plain(r.document.fields) }))
+        .sort((a, b) => b.score - a.score).slice(0, limit);
+    }
+
+    // Favourites (rules 15): a level or a whole run, under the player's initials.
+    // fav: { name, kind: 'level'|'run', code, level, rules, run, style, threats: [],
+    //   weights, title, score }
+    async function addFav(fav) {
+      if (!on || !/^[A-Z0-9.! ]{1,3}$/.test(fav.name || '')) return false;
+      const id = Array.from({ length: 20 }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('');
+      const fields = {
+        name: str(fav.name), kind: str(fav.kind), code: str(fav.code), level: int(fav.level), rules: int(fav.rules),
+        run: str(/^[0-9]{12}$/.test(fav.run || '') ? fav.run : ''),
+        style: str(String(fav.style || '').slice(0, 16)), threats: str((fav.threats || []).join(',').slice(0, 80)),
+        title: str(String(fav.title || '').slice(0, 20)), score: int(Math.max(0, fav.score || 0)),
+        created: { timestampValue: new Date().toISOString() }, v: int(1),
+        ...(fav.weights ? { weights: str(JSON.stringify(fav.weights)) } : {}),
+      };
+      await call(`${base}:commit?${key}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ writes: [{ update: { name: `${database}/documents/favs/${id}`, fields }, currentDocument: { exists: false } }] }),
+      });
+      return true;
+    }
+    function favFromDoc(doc) {
+      const f = plain(doc.fields);
+      return {
+        id: doc.name.slice(-20), name: String(f.name || ''), kind: f.kind === 'run' ? 'run' : 'level',
+        code: String(f.code || ''), level: Math.max(1, Number(f.level) || 1), rules: Number(f.rules) || 15,
+        run: /^[0-9]{12}$/.test(f.run || '') ? f.run : '', style: String(f.style || ''),
+        threats: String(f.threats || '').split(',').filter(Boolean), title: String(f.title || ''),
+        score: Number(f.score) || 0, weights: parseWeights(f.weights), when: f.created ? Date.parse(f.created) : 0,
+      };
+    }
+    // A player's favourites, newest first.
+    async function favs(name, limit = 30) {
+      if (!on || !/^[A-Z0-9.! ]{1,3}$/.test(name || '')) return null;
+      const query = {
+        structuredQuery: {
+          from: [{ collectionId: 'favs' }],
+          where: { fieldFilter: { field: { fieldPath: 'name' }, op: 'EQUAL', value: str(name) } },
+          limit: 300,
+        },
+      };
+      const rows = await call(`${base}:runQuery?${key}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(query),
+      });
+      return (Array.isArray(rows) ? rows : []).filter((r) => r && r.document).map((r) => favFromDoc(r.document))
+        .sort((a, b) => b.when - a.when).slice(0, limit);
+    }
+    // Everyone's level favourites from before `before` (a Date): what styles and
+    // threats people liked, as weights for the level generator (Level.weightOf):
+    // from 1 (never picked) to 4 (the most picked). Null when there are none.
+    async function favWeights(before) {
+      if (!on) return null;
+      const query = {
+        structuredQuery: {
+          from: [{ collectionId: 'favs' }],
+          select: { fields: ['kind', 'style', 'threats'].map((fieldPath) => ({ fieldPath })) },
+          where: { fieldFilter: { field: { fieldPath: 'created' }, op: 'LESS_THAN', value: { timestampValue: before.toISOString() } } },
+          limit: 2000,
+        },
+      };
+      const rows = await call(`${base}:runQuery?${key}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(query),
+      });
+      return weightsFrom((Array.isArray(rows) ? rows : []).filter((r) => r && r.document).map((r) => plain(r.document.fields)));
     }
 
     // The best runs on a board, without their replays.
@@ -241,10 +354,10 @@
       return Number.isFinite(n) ? n : null;
     }
 
-    return { on, submit, top, fetchRun, recentRuns, ping, countPlayers, onlineNames, bestForCode };
+    return { on, submit, top, fetchRun, recentRuns, ping, countPlayers, onlineNames, bestForCode, mine, addFav, favs, favWeights };
   }
 
-  const api = { create };
+  const api = { create, weightsFrom, parseWeights };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Online = create(root.BOTMAN_ONLINE, null);
 })(typeof window !== 'undefined' ? window : globalThis);

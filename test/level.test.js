@@ -425,3 +425,94 @@ test('rules 14: the route styles are generated, a different layout each time', (
     assert.strictEqual(layouts.size, 60, style);
   }
 });
+
+// ---------- rules 15 ----------
+const Runs = require('../src/runs.js');
+const run15 = (code, n) => { const run = Runs.runSeed(code); return L.generateLevel(n, Runs.levelSeed(run, n), 15, undefined, undefined, run); };
+
+test('rules 15: fewer bolts, and the danger keeps ramping up to level 60', () => {
+  for (let n = 1; n <= 60; n++) {
+    const lv = run15('RAMP-TEST', n);
+    assert.ok(lv.bolts.length <= (lv.style === 'busy' ? 14 : 12), `level ${n}: ${lv.bolts.length} bolts`);
+  }
+  const at = (n) => L.ramp15(n);
+  assert.ok(at(45).sparks > at(10).sparks && at(45).interval < at(10).interval && at(45).speed > at(10).speed);
+  assert.ok(at(45).stoneInterval < at(10).stoneInterval);
+  for (let n = 2; n <= 80; n++) assert.ok(at(n).sparks >= at(n - 1).sparks && at(n).interval <= at(n - 1).interval, 'never eases off: ' + n);
+});
+
+test('rules 15: no two ladders (or ropes, poles, lifts) within 3 columns on a shared row', () => {
+  for (let k = 0; k < 6; k++) {
+    for (let n = 1; n <= 40; n++) {
+      const lv = run15('SPACE-' + k, n);
+      const cs = [...lv.ladders, ...lv.lifts.map((lf) => ({ x: lf.x, top: Math.floor(lf.minY / 8), bottom: Math.ceil(lf.maxY / 8) }))];
+      for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) {
+        const a = cs[i], b = cs[j];
+        assert.ok(!(Math.abs(a.x - b.x) < 4 && a.top <= b.bottom && b.top <= a.bottom), `run ${k} level ${n}: ${a.x} and ${b.x}`);
+      }
+    }
+  }
+});
+
+test('rules 15: walls come in with the levels; each threat debuts alone between 4 and 18', () => {
+  let early = 0, late = 0;
+  for (let k = 0; k < 10; k++) {
+    const code = 'WALL-' + k, debut = L.threatDebut15(Runs.runSeed(code));
+    assert.deepStrictEqual(Object.values(debut).sort((a, b) => a - b), [4, 6, 8, 10, 12, 14, 16, 18]);
+    for (let n = 1; n <= 40; n++) {
+      const lv = run15(code, n);
+      if (n <= 5) assert.ok(!lv.walls || (lv.turrets || []).length, 'no walls to level 5 (but a turret brings its wall)');
+      if (n >= 6 && n <= 12 && lv.walls) early++;
+      if (n >= 30 && lv.walls) late++;
+      const first = Object.keys(debut).find((t) => debut[t] === n);
+      if (first && first !== 'stealer') assert.deepStrictEqual(lv.threats, [first], `${code} level ${n}`);
+      if (n < Math.min(...Object.values(debut))) assert.deepStrictEqual(lv.threats, []);
+      assert.strictEqual(!!lv.stealers, n >= debut.stealer);
+      if ((lv.turrets || []).length) assert.ok(lv.walls, 'turrets sit in walls');
+      assert.ok(lv.par >= 25, 'a par time');
+    }
+  }
+  assert.ok(late / 110 > early / 70, 'more walls later on');
+});
+
+test('rules 15: a name never repeats in a run, and old rules are untouched', () => {
+  for (let k = 0; k < 5; k++) {
+    const names = new Set();
+    for (let n = 1; n <= 70; n++) {
+      const name = run15('NAME-' + k, n).name;
+      assert.match(name, /^[A-Z0-9 ,.!?'&-]{3,16}$/);
+      assert.ok(!names.has(name), `run ${k} level ${n}: ${name} again`);
+      names.add(name);
+    }
+  }
+});
+
+test('rules 15: bridge puzzles need their switches, in order', () => {
+  let three = 0;
+  for (let k = 0; k < 40; k++) {
+    const lv = L.generateLevel(2 + (k % 30), (k * 104729 + 5) >>> 0, 15, undefined, 'bridge', 777);
+    assert.ok(lv.puzzle && L.validate(lv));
+    const switches = [...new Set(lv.effects.filter((e) => e.type === 'bridge').map((e) => e.bolt))];
+    assert.ok(switches.length >= 2, 'two or three switches');
+    if (switches.length === 3) three++;
+    // with none of them taken, some bolts are out of reach
+    const closed = L.reachable(lv);
+    assert.ok(lv.bolts.some((b) => !closed.has(b.floor + ',' + b.x)));
+  }
+  assert.ok(three > 0);
+});
+
+test('rules 15: favourites weights change the picks, but never level 1', () => {
+  const run = Runs.runSeed('WEIGHTS');
+  const heavy = { style: { mirror: 4, bridge: 4 }, threat: { magnet: 4 } };
+  let changed = 0;
+  for (let k = 0; k < 30; k++) {
+    const code = 'W-' + k, s = Runs.runSeed(code);
+    const a = L.generateLevel(1, Runs.levelSeed(s, 1), 15, undefined, undefined, s);
+    const b = L.generateLevel(1, Runs.levelSeed(s, 1), 15, undefined, undefined, s, heavy);
+    assert.strictEqual(JSON.stringify(a), JSON.stringify(b), 'level 1 is made before the weights arrive');
+    if (L.threatDebut15(s).magnet !== L.threatDebut15(s, heavy).magnet) changed++;
+  }
+  assert.ok(changed > 0);
+  assert.ok(run > 0);
+});

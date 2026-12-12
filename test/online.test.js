@@ -33,7 +33,7 @@ function fakeFirestore() {
       let docs = (store[q.from[0].collectionId] || []).slice();
       if (q.where) {
         const w = q.where.fieldFilter, f = w.field.fieldPath, want = w.value.stringValue !== undefined ? w.value.stringValue : w.value.timestampValue;
-        docs = docs.filter((d) => (w.op === 'EQUAL' ? fv(d, f) === want : fv(d, f) >= want));
+        docs = docs.filter((d) => (w.op === 'EQUAL' ? fv(d, f) === want : w.op === 'LESS_THAN' ? fv(d, f) < want : fv(d, f) >= want));
       }
       if (q.orderBy) {
         const by = q.orderBy[0].field.fieldPath;
@@ -41,8 +41,8 @@ function fakeFirestore() {
         docs.sort((a, b) => val(b) - val(a));
       }
       docs = docs.slice(0, q.limit);
-      const keep = q.select.fields.map((f) => f.fieldPath);
-      return json(docs.map((d) => ({ document: { name: d.name, fields: Object.fromEntries(Object.entries(d.fields).filter(([k]) => keep.includes(k))) } })));
+      const keep = q.select ? q.select.fields.map((f) => f.fieldPath) : null;
+      return json(docs.map((d) => ({ document: { name: d.name, fields: Object.fromEntries(Object.entries(d.fields).filter(([k]) => !keep || keep.includes(k))) } })));
     }
     if (opts.method === 'POST' && path.endsWith(':commit')) {
       if (failures.beforeCommit) throw new Error('commit request lost');
@@ -183,4 +183,33 @@ test('endless (lava) runs go on their own tables, all-time and daily, and say so
   assert.strictEqual((await o.fetchRun('444444444444')).mode, 'lava');
   assert.strictEqual((await o.fetchRun('555555555555')).mode, '');
   assert.deepStrictEqual(await o.bestForCode('DAILY-2026-12-11', 'lava'), { name: 'WAV', score: 1500 });
+});
+
+test('rules 15: a run keeps its favourites weights; MINE lists one player\'s best', async () => {
+  const fake = fakeFirestore();
+  const o = create({ projectId: 'demo', apiKey: 'k' }, fake.fetch);
+  const weights = { style: { bridge: 4 }, threat: { pit: 2.5 } };
+  await o.submit({ id: '111111111111', name: 'WAV', score: 900, level: 4, code: 'K7QF-2M9X', speeds: [4], replay: 'AA', rules: 15, weights });
+  await o.submit({ id: '222222222222', name: 'WAV', score: 5000, level: 9, code: 'K7QF-2M9X', speeds: [4], replay: 'AA', rules: 15 });
+  await o.submit({ id: '333333333333', name: 'BOB', score: 7000, level: 9, code: 'K7QF-2M9X', speeds: [4], replay: 'AA', rules: 15 });
+  assert.deepStrictEqual((await o.fetchRun('111111111111')).weights, weights);
+  assert.strictEqual((await o.fetchRun('222222222222')).weights, null);
+  assert.deepStrictEqual((await o.mine('WAV')).map((r) => r.score), [5000, 900]);
+});
+
+test('rules 15: favourites are kept by initials and weight later days', async () => {
+  const fake = fakeFirestore();
+  const o = create({ projectId: 'demo', apiKey: 'k' }, fake.fetch);
+  assert.ok(await o.addFav({ name: 'WAV', kind: 'level', code: 'DAILY-2026-12-12', level: 16, rules: 15, run: '111111111111', style: 'roomy', threats: ['hands'], title: 'BUMPY RIDE', score: 1234 }));
+  assert.ok(await o.addFav({ name: 'WAV', kind: 'run', code: 'DAILY-2026-12-12', level: 40, rules: 15, run: '', title: 'WHOLE RUN' }));
+  assert.ok(await o.addFav({ name: 'BOB', kind: 'level', code: 'K7QF-2M9X', level: 3, rules: 15, style: 'roomy', threats: ['pit', 'hands'] }));
+  assert.strictEqual(await o.addFav({ name: '???', kind: 'level', code: 'K7QF-2M9X', level: 3, rules: 15 }), false);
+  const mine = await o.favs('WAV');
+  assert.deepStrictEqual(mine.map((f) => f.kind).sort(), ['level', 'run']);
+  const level = mine.find((f) => f.kind === 'level');
+  assert.deepStrictEqual([level.title, level.level, level.run, level.threats], ['BUMPY RIDE', 16, '111111111111', ['hands']]);
+  // tomorrow's runs see today's favourites (only levels count); today's don't
+  const w = await o.favWeights(new Date(Date.now() + 60000));
+  assert.deepStrictEqual(w, { style: { roomy: 4 }, threat: { hands: 4, pit: 2.5 } });
+  assert.strictEqual(await o.favWeights(new Date(Date.now() - 60000)), null);
 });

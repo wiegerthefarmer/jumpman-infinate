@@ -244,15 +244,22 @@
   const rotorIcon = (x, y, level, t) => root.Gfx.kitIcon(ctx, 'rotor', Math.round(x), Math.round(y), { level, spin: Math.floor(t * 8) % 2 ? 3 : 4 });
   // numbers: 'below' each icon, or false for icons alone
   function kitIcons(x, y, kit, t, numbers) {
+    // (rules 15: the rotor's number is its glides left, and spares waiting for
+    // the next bot show as dots under the number)
+    const spare = kit.spare || {};
     const slots = [
-      [(sx) => shieldIcon(sx, y, kit.shields > 0 || kit.guard, kit.guard && Math.floor(t * 12) % 2), kit.shields],
-      [(sx) => bootIcon(sx, y, kit.boots), kit.boots],
-      [(sx) => rotorIcon(sx, y, kit.rotor, t), kit.rotor],
+      [(sx) => shieldIcon(sx, y, kit.shields > 0 || kit.guard, kit.guard && Math.floor(t * 12) % 2), kit.shields, spare.shields],
+      [(sx) => bootIcon(sx, y, kit.boots), kit.boots, spare.boots],
+      [(sx) => rotorIcon(sx, y, kit.rotor, t), kit.glides !== undefined ? kit.glides : kit.rotor, spare.rotors],
     ];
-    slots.forEach(([icon, n], i) => {
+    slots.forEach(([icon, n, extra], i) => {
       const sx = x + i * (numbers ? 12 : 10);
       icon(sx);
       if (numbers) label(n ? String(n) : '-', sx, y + 9, n ? K.WHITE : K.DGREY);
+      if (numbers && extra > 0) {
+        ctx.fillStyle = C64[K.LGREEN];
+        for (let k = 0; k < extra; k++) ctx.fillRect(Math.round(sx + k * 3), Math.round(y + 16), 2, 1);
+      }
     });
   }
 

@@ -92,7 +92,8 @@
     // ends up built from, so a run's styles can be known ahead)
     const r = rules >= 15 && runSeed !== undefined ? mulberry32((runSeed ^ Math.imul(level, 0x9e3779b1)) >>> 0)() : mulberry32(seed ^ 0x8b07)();
     // rules 15: favourites weight the choice within a group (none drops to zero)
-    if (rules >= 15 && weights && weights.style) return weightedPick(options, (o) => weightOf(weights.style, o), r);
+    // (not on level 1: it's made before the weights have arrived)
+    if (rules >= 15 && weights && weights.style && level > 1) return weightedPick(options, (o) => weightOf(weights.style, o), r);
     return options[Math.floor(r * options.length)];
   }
   // Rules 15 favourites weights: { style: {name: w}, threat: {name: w} }, w >= 1.
@@ -1479,7 +1480,8 @@
   function addTraps15(lv, want, rnd) {
     const have = () => lv.effects.filter((e) => e.type === 'vanish').length;
     const cs = climbables(lv);
-    const order = lv.bolts.map((_, i) => i).sort(() => rnd() - 0.5);
+    const order = lv.bolts.map((_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; } // (a seeded shuffle: the same in every browser)
     for (const bi of order) {
       if (have() >= want) break;
       const b = lv.bolts[bi];
