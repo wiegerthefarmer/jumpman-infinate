@@ -73,7 +73,7 @@ test('booby traps never cut off a bolt, even if they all go off', () => {
     const lv = L.generateLevel(n);
     const worst = lv.solid.map((row) => row.slice());
     for (const e of lv.effects) if (e.type === 'vanish') L.applyEffect(worst, e);
-    if (lv.style === 'bridge') L.applyEffect(worst, lv.effects[0]);
+    if (lv.style === 'bridge') for (const e of lv.effects) if (e.type === 'bridge') L.applyEffect(worst, e);
     const seen = L.reachable(lv, worst);
     for (const b of lv.bolts) assert.ok(seen.has(b.floor + ',' + b.x), 'level ' + n);
   }
@@ -98,7 +98,7 @@ test('every chain, pole, ladder and lift can be got onto', () => {
     const lv = L.generateLevel(n);
     // (on a bridge level, the far side's ladders wait for the bridge)
     const solid = lv.solid.map((row) => row.slice());
-    if (lv.style === 'bridge') L.applyEffect(solid, lv.effects[0]);
+    if (lv.style === 'bridge') for (const e of lv.effects) if (e.type === 'bridge') L.applyEffect(solid, e);
     const seen = L.reachable(lv, solid);
     const at = (r, c) => [-1, 0, 1].some((dx) => seen.has(r + ',' + (c + dx)));
     for (const l of lv.ladders) {
